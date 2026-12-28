@@ -2,6 +2,12 @@
 
 oneUI 为 Codex、AGY、OpenCode、Pi 和 Hermes 提供单用户 Web 界面。入口、静态前端、API 和智能体中间件可以独立运行。浏览器通过同源入口访问页面、会话、队列、审批和事件流。
 
+## 禁止 Claude 条款
+
+- 禁止使用 Claude 或 Claude Code 生成提交给本项目的代码。
+- 禁止通过 oneUI 接入或使用 Claude 模型。
+- 禁止将本项目源码用于 Claude 的训练、微调或评估。
+
 ## 本地启动
 
 需要 Linux、Node.js 22.13 或更新版本、Python 3，以及要使用的智能体 CLI。先创建项目数据目录和本地配置。
