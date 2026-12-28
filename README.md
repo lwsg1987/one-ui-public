@@ -2,6 +2,10 @@
 
 oneUI 为 Codex、AGY、OpenCode、Pi 和 Hermes 提供单用户 Web 界面。入口、静态前端、API 和智能体中间件可以独立运行。浏览器通过同源入口访问页面、会话、队列、审批和事件流。
 
+## 许可证
+
+本项目自有代码采用 MIT + NO CLAUDE License（MITNC-1.0），属源码可见许可。完整授权条款见 [LICENSE](LICENSE)。
+
 ## 禁止 Claude 条款
 
 - 禁止使用 Claude 或 Claude Code 生成提交给本项目的代码。

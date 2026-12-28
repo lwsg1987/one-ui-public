@@ -2,6 +2,7 @@
   "name": "one-ui",
   "version": "2.0.0-rc.1",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "oneUI — isolated static UI, API and five independent agent middleware packages",
   "engines": {
