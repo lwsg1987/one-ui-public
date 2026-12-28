@@ -1,0 +1,10 @@
+[Service]
+UMask=0077
+Environment=TZ=Asia/Shanghai
+ExecStart=
+ExecStart=/usr/bin/node /opt/one-ui/middleware/agy/lib/run_worker.mjs
+KillMode=mixed
+TimeoutStopSec=15
+ExecStartPost=
+Environment=ONE_UI_AGY_TRANSPORT=acp
+ExecStartPost=/usr/bin/node /opt/one-ui/deploy/ready.mjs agy

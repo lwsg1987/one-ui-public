@@ -1,0 +1,7 @@
+[Service]
+UMask=0077
+Environment=TZ=Asia/Shanghai
+ExecStart=
+Environment=ONE_UI_PORT=18216
+Environment=ONE_UI_WORKER_LAUNCHER=systemd
+ExecStart=/usr/bin/node /opt/one-ui/backend/server.mjs

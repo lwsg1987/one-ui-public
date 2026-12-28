@@ -1,0 +1,9 @@
+[Service]
+UMask=0077
+Environment=TZ=Asia/Shanghai
+ExecStart=
+ExecStart=/usr/bin/node /opt/one-ui/middleware/codex/lib/run_worker.mjs
+KillMode=mixed
+TimeoutStopSec=15
+ExecStartPost=
+ExecStartPost=/usr/bin/node /opt/one-ui/deploy/ready.mjs codex

@@ -1,0 +1,19 @@
+{
+  "name": "one-ui",
+  "version": "2.0.0-rc.1",
+  "private": true,
+  "type": "module",
+  "description": "oneUI — isolated static UI, API and five independent agent middleware packages",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node backend/server.mjs",
+    "frontend": "node frontend/server.mjs",
+    "ingress": "node ingress/server.mjs",
+    "test": "bash tests/verify.sh",
+    "agy": "node middleware/agy/lib/run_worker.mjs",
+    "codex": "node middleware/codex/lib/run_worker.mjs",
+    "opencode": "node middleware/opencode/lib/run_worker.mjs"
+  }
+}

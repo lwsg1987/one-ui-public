@@ -1,0 +1,18 @@
+[Service]
+UMask=0077
+Environment=TZ=Asia/Shanghai
+ExecStart=
+ExecStart=/usr/bin/node /opt/one-ui/middleware/opencode/lib/run_worker.mjs
+KillMode=mixed
+TimeoutStopSec=15
+ExecStartPost=
+ExecStartPre=
+ExecStartPre=/usr/bin/python3 -I /opt/one-ui/middleware/opencode/catalog.py prepare
+Environment=OC_UPLOAD_DIR=/opt/one-ui/data/uploads
+ExecStartPost=/usr/bin/python3 -I /opt/one-ui/middleware/opencode/bridge.py wait
+ExecStartPost=/usr/bin/node /opt/one-ui/deploy/ready.mjs opencode
+MemoryHigh=infinity
+MemoryMax=infinity
+CPUQuota=
+TasksMax=infinity
+Nice=0

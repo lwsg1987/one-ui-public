@@ -1,0 +1,6 @@
+{
+  "rules": [
+    { "pattern": "^demo-model-free$", "input": 0, "cacheRead": 0, "output": 0, "label": "Demo Free" },
+    { "pattern": "^demo-model-pro(?:-(?:low|high))?$", "input": 2, "cacheRead": 0.5, "output": 12, "label": "Demo Pro" }
+  ]
+}

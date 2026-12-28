@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <script type="module" src="/theme-init.js?v=ui-final-20261228"></script>
+  <title>Token 统计 · oneUI</title>
+  <link rel="icon" href="/favicon.svg?v=audit-fix-20261224">
+  <link rel="stylesheet" href="/style.css?v=ui-final-20261228">
+</head>
+<body class="stats-page">
+  <header class="stats-page-header">
+    <div class="stats-page-inner stats-page-head-row">
+      <div class="stats-page-brand">
+        <a href="/" class="stats-back-brand" title="返回 oneUI 工作台">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="11" fill="var(--accent)"/><path d="M8 16a10.5 10.5 0 1 0 17-6" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round" opacity=".77"/><path d="m11 14 8.5-6.5v15" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span>
+            <b>oneUI · Token 统计</b>
+            <small id="statsUpdatedAt">汇总 多个智能体 原生记录（北京时间 UTC+8）</small>
+          </span>
+        </a>
+      </div>
+
+      <div class="stats-controls">
+        <div id="statsRangeTabs" class="stats-seg" role="group" aria-label="统计周期">
+          <button type="button" data-range="today">今日</button>
+          <button type="button" data-range="7d" class="active">近 7 天</button>
+          <button type="button" data-range="30d">近 30 天</button>
+          <button type="button" data-range="all">全部</button>
+        </div>
+        <button id="statsRefresh" class="icon-btn" type="button" title="刷新统计" aria-label="刷新统计">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="stats-page-inner stats-page-filter-row">
+      <div id="statsBackendTabs" class="stats-pills" role="group" aria-label="筛选智能体">
+        <button type="button" data-backend="all" class="active">全部智能体</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stats-page-main">
+    <div id="statsBody" class="stats-page-inner stats-page-content">
+      <div class="preview-loading">正在汇总智能体 Token 用量…</div>
+    </div>
+  </main>
+
+  <script type="module" src="/stats.js?v=ui-final-20261228"></script>
+</body>
+</html>

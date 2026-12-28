@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+umask 077
+
+project=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+destination=$project/data/privacy-filter
+existing_model=
+if [ "$#" -gt 0 ]; then existing_model=$1; fi
+revision=7ffa9a043d54d1be65afb281eddf0ffbe629385b
+
+if [ -e "$destination" ] || [ -L "$destination" ]; then
+  printf '%s\n' "Privacy Filter runtime already exists at $destination" >&2
+  exit 1
+fi
+
+mkdir -p -- "$project/data"
+stage=$(mktemp -d "$project/data/.privacy-filter.XXXXXXXX")
+cleanup() { rm -rf -- "$stage"; }
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p -- "$stage/model/onnx"
+
+while read -r checksum name; do
+  target=$stage/model/$name
+  if [ -n "$existing_model" ]; then
+    cp --reflink=auto -- "$existing_model/$name" "$target"
+  else
+    curl --fail --location --silent --show-error --retry 2 --max-time 180 \
+      "https://huggingface.co/openai/privacy-filter/resolve/$revision/$name" --output "$target"
+  fi
+  printf '%s  %s\n' "$checksum" "$target" | sha256sum --check
+done <<'CHECKSUMS'
+b2b26a4a4a000639ad30b0c264adbefe365bdb567fbd7bb27303b8c438375bd1 config.json
+0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3 tokenizer.json
+8f7dee8b46d096f052b359375dfba5d983cc4d18c44a783bf548615c472f8dea onnx/model_q4.onnx
+f30998e28c71c5374cc7e8b7de8f0f83e981592c0c2d652d2ad4928454dbb496 onnx/model_q4.onnx_data
+CHECKSUMS
+
+python3 -m venv "$stage/venv"
+"$stage/venv/bin/python3" -m pip install --disable-pip-version-check --only-binary=:all: \
+  onnxruntime==1.32.0 numpy==2.5.5 tokenizers==0.22.2
+printf '%s\n' '{"id":1,"text":"本地模型运行检查","budget":2.8}' |
+  "$stage/venv/bin/python3" -I "$project/lib/privacy_filter.py" "$stage/model" |
+  "$stage/venv/bin/python3" -I -c 'import json,sys; result=json.load(sys.stdin); assert result["id"] == 1 and "spans" in result'
+
+if [ -e "$destination" ] || [ -L "$destination" ]; then
+  exit 1
+fi
+mv -T -- "$stage" "$destination"
+printf '%s\n' "Privacy Filter Q4 ready in $destination"

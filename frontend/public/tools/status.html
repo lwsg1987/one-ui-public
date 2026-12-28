@@ -1,0 +1,46 @@
+<main>
+  <header class="top">
+    <div class="brand">
+      <div>
+        <p class="sub" id="hostline">读取中…</p>
+      </div>
+    </div>
+    <div class="meta">
+      <div class="clock" id="clock">--:--:--</div>
+      <div class="meta-sub"><span id="uptime">—</span> · <span class="live" id="live">连接中</span></div>
+    </div>
+  </header>
+
+  <section class="cards" id="cards">
+    <div class="card skeleton">读取中…</div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>服务状态</h2>
+      <span class="hint" id="svc-hint">oneUI 多智能体· Hindsight · 基础设施</span>
+    </div>
+    <div class="services" id="services"></div>
+  </section>
+
+  <section class="tables">
+    <div class="panel">
+      <div class="panel-head"><h2>CPU 占用 Top 10</h2><span class="hint">按单核 100% 计</span></div>
+      <div class="tablewrap"><table id="cpu-table">
+        <thead><tr><th>#</th><th>进程</th><th class="n">CPU</th><th class="n">内存</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>内存占用 Top 10</h2><span class="hint">按 RSS 常驻内存</span></div>
+      <div class="tablewrap"><table id="mem-table">
+        <thead><tr><th>#</th><th>进程</th><th class="n">内存</th><th class="n">CPU</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <footer>
+    <span id="foot-ts"></span>
+  </footer>
+</main>

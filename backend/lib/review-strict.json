@@ -1,0 +1,130 @@
+[
+  {
+    "id": "private-key-block",
+    "category": "key",
+    "pattern": "-----BEGIN ((?:[A-Z0-9]+ ){0,3}PRIVATE KEY)-----[ \\t]*(?:\\r?\\n|\\\\(?:r\\\\)?n)(?:Proc-Type: 4,ENCRYPTED(?:\\r?\\n|\\\\(?:r\\\\)?n)DEK-Info: [A-Z0-9-]+,[A-Fa-f0-9]+(?:\\r?\\n|\\\\(?:r\\\\)?n)(?:\\r?\\n|\\\\(?:r\\\\)?n))?(?=[A-Za-z0-9+/]{16})(?:[A-Za-z0-9+/]+={0,2}[ \\t]*(?:\\r?\\n|\\\\(?:r\\\\)?n))+-----END \\1-----",
+    "flags": "g",
+    "group": 0,
+    "enabled": true
+  },
+  {
+    "id": "api-prefix",
+    "category": "key",
+    "pattern": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:sk-(?=[\\w-]{20})|(?:sk|rk)_(?:live|test)_(?=[a-zA-Z0-9]{20})|AIza(?=[\\w-]{33}))(?!(?:proj-|ant-|svcacct-)?(?:([A-Za-z0-9_-])\\1{9}|(?:demo|example|sample|placeholder|redacted|masked|your|dummy|fake|test|EXAMPLE|PLACEHOLDER|REDACTED|YOUR)[_-]))(?=[\\w-]{0,255}[A-Za-z])(?=[\\w-]{0,255}\\d)[\\w-]{20,256}(?![\\w*=-]|\\.\\.|…|\\[(?:REDACTED|MASKED)\\]|\\.git\\b)",
+    "flags": "g",
+    "group": 0,
+    "enabled": true
+  },
+  {
+    "id": "git-token",
+    "category": "tok",
+    "pattern": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:gh[pousr]_|github_pat_|glpat-)(?!(?:proj-|ant-|svcacct-)?(?:([A-Za-z0-9_-])\\1{9}|(?:demo|example|sample|placeholder|redacted|masked|your|dummy|fake|test|EXAMPLE|PLACEHOLDER|REDACTED|YOUR)[_-]))(?=[\\w-]{0,255}[A-Za-z])(?=[\\w-]{0,255}\\d)[\\w-]{20,256}(?![\\w*=-]|\\.\\.|…|\\[(?:REDACTED|MASKED)\\]|\\.git\\b)",
+    "flags": "g",
+    "group": 0,
+    "enabled": true
+  },
+  {
+    "id": "jwt",
+    "category": "tok",
+    "pattern": "(?:(?<![\\w-])|(?<=\\\\[nrt]))eyJ[\\w-]{12,509}\\.eyJ[\\w-]{5,8190}\\.[\\w-]{43,1024}(?![\\w*=-]|\\.\\.|…|\\.[\\w-])",
+    "flags": "g",
+    "group": 0,
+    "enabled": true
+  },
+  {
+    "id": "telegram-bot",
+    "category": "tok",
+    "pattern": "(?:(?<![\\w-])|(?<=/bot)|(?<=\\\\[nrt]))\\d{6,12}:(?!(?:proj-|ant-|svcacct-)?(?:([A-Za-z0-9_-])\\1{9}|(?:demo|example|sample|placeholder|redacted|masked|your|dummy|fake|test|EXAMPLE|PLACEHOLDER|REDACTED|YOUR)[_-]))(?=[\\w-]{0,255}[A-Za-z])(?=[\\w-]{0,255}\\d)[\\w-]{32,64}(?![\\w*=-]|\\.\\.|…|\\[(?:REDACTED|MASKED)\\]|\\.git\\b)",
+    "flags": "g",
+    "group": 0,
+    "enabled": true
+  },
+  {
+    "id": "tok-space",
+    "category": "tok",
+    "pattern": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:(?:access[ _-]?|refresh[ _-]?)?token|令牌)[ \\t]+(?!oneui_|(?:demo|example|test|sample|fake|dummy|mock|your|rm)[_-]|REDACTED|MASKED|REPLACEME|PLACEHOLDER|[x*]{3})(?![\\w-]{0,255}[_-](?:tokens?|count|version|usage|limit|length|size|budget|balance|total|index|id|stats|example)[_-])(?=[\\w-]{0,255}[a-z])(?=[\\w-]{0,255}\\d)([\\w-]{20,256}={0,2})(?=$|[\\s\"'\\x60，。；、！？]|\\\\(?:[nrt]|[\"']))",
+    "flags": "gi",
+    "group": 1,
+    "enabled": true
+  },
+  {
+    "id": "basic",
+    "category": "tok",
+    "pattern": "(?:(?<![\\w-])|(?<=\\\\[nrt]))[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn][ \\t]*:[ \\t]*[Bb][Aa][Ss][Ii][Cc][ \\t]+(?=(?:[A-Za-z0-9+/]{4}){0,63}(?:O[g-v]|[A-Za-z0-9+/][DTjz][opqr]|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]6))((?:[A-Za-z0-9+/]{4}){7,128}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)(?=$|[\\s\"'\\x60，。；、！？]|\\\\(?:[nrt]|[\"']))",
+    "flags": "g",
+    "group": 1,
+    "enabled": true
+  },
+  {
+    "id": "sshpass-quoted",
+    "category": "pwd",
+    "pattern": "(?:(?<![\\w.-])|(?<=\\\\[nrt]))sshpass[ \\t]+-p[ \\t]+(\\\\?)([\"\\x27])(?!oneui_|RM_|REDACTED|MASKED|PLACEHOLDER|YOUR_|[xX*]{2}|\\.{2}|…|[+%<{\\[\\s]|(?:demo|example|test|sample|fake|dummy|mock|your)[_-]|(?:password|example|changeme|dummy|secret|test|pass)\\d*\\1\\2)(?=[^\"\\\\\\x27\\r\\n]{0,255}\\d)(?=[^\"\\\\\\x27\\r\\n]{0,255}[a-zA-Z])((?:(?!\\2|\\$[({\\w]|\\.\\.\\.|…|\\*{3}|\\{\\{)[^\\r\\n\\\\\\x60]){8,256})\\1\\2[ \\t]+(?:/(?:usr/)?(?:local/)?bin/)?(?:ssh|scp|sftp|rsync)(?=[ \\t]|$|\\\\[nrt])",
+    "flags": "g",
+    "group": 3,
+    "enabled": true
+  },
+  {
+    "id": "sshpass-plain",
+    "category": "pwd",
+    "pattern": "(?:(?<![\\w.-])|(?<=\\\\[nrt]))sshpass[ \\t]+-p[ \\t]+(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|PLACEHOLDER|[xX*]{2}|\\.{2}|…|\\$(?:[({]|\\w+(?=$|[\\s\\x22\\x27;|&\\\\]))|\\{|%[sd]|<|\\[|\\s|-[a-z]\\b)([^\\s\"'\\x60\\\\;|&<>]{1,256})(?=$|[\\s;|&]|\\\\[nrt])",
+    "flags": "g",
+    "group": 1,
+    "enabled": false
+  },
+  {
+    "id": "pwd-value",
+    "category": "pwd",
+    "pattern": "(?:(?<![a-z0-9?&])|(?<=\\\\[nrt]))(?:password|passwd|密码|口令)[\"']?[ \\t]{0,16}[:：=][ \\t]{0,16}(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[a-z0-9_%@!#^+~&=-]{0,255}[a-z])(?=[a-z0-9_%@!#^+~&=-]{0,255}\\d)([a-z0-9_%@!#^+~&=-]{8,256})(?=$|[\\s\"'\\x60，。；、！？]|\\\\(?:[nrt]|[\"']))",
+    "flags": "gi",
+    "group": 1,
+    "enabled": false
+  },
+  {
+    "id": "pwd-quoted",
+    "category": "pwd",
+    "pattern": "(?:(?<![a-z0-9?&])|(?<=\\\\[nrt]))(?:password|passwd|密码|口令)[\"']?[ \\t]{0,16}[:：=][ \\t]{0,16}([\"'])(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[a-z0-9_%@!#^+~&=-]{0,255}[a-z])(?=[a-z0-9_%@!#^+~&=-]{0,255}\\d)([a-z0-9_%@!#^+~&=-]{8,256})\\1",
+    "flags": "gi",
+    "group": 2,
+    "enabled": false
+  },
+  {
+    "id": "key-value",
+    "category": "key",
+    "pattern": "(?:(?<![a-z0-9?&])|(?<=\\\\[nrt]))(?:api[ _-]?(?:key|密钥)|密钥)[\"']?[ \\t]{0,16}[:：=][ \\t]{0,16}(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[a-z0-9_+-]{0,255}[a-z])(?=[a-z0-9_+-]{0,255}\\d)([a-z0-9_+-]{8,256}={0,2})(?=$|[\\s\"'\\x60，。；、！？]|\\\\(?:[nrt]|[\"']))",
+    "flags": "gi",
+    "group": 1,
+    "enabled": false
+  },
+  {
+    "id": "key-quoted",
+    "category": "key",
+    "pattern": "(?:(?<![a-z0-9?&])|(?<=\\\\[nrt]))(?:api[ _-]?(?:key|密钥)|密钥)[\"']?[ \\t]{0,16}[:：=][ \\t]{0,16}([\"'])(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[a-z0-9_+-]{0,255}[a-z])(?=[a-z0-9_+-]{0,255}\\d)([a-z0-9_+-]{8,256}={0,2})\\1",
+    "flags": "gi",
+    "group": 2,
+    "enabled": false
+  },
+  {
+    "id": "tok-value",
+    "category": "tok",
+    "pattern": "(?:(?<![a-z0-9?&])|(?<=\\\\[nrt]))(?<!(?:max|input|output|total|cached|prompt|completion)[_-])(?:(?:access|refresh|auth|api|id|bot|session)[ _-]?)?(?:token|令牌)[\"']?[ \\t]{0,16}[:：=][ \\t]{0,16}(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[a-z0-9_+-]{0,255}[a-z])(?=[a-z0-9_+-]{0,255}\\d)([a-z0-9_+-]{8,256}={0,2})(?=$|[\\s\"'\\x60，。；、！？]|\\\\(?:[nrt]|[\"']))",
+    "flags": "gi",
+    "group": 1,
+    "enabled": false
+  },
+  {
+    "id": "tok-quoted",
+    "category": "tok",
+    "pattern": "(?:(?<![a-z0-9?&])|(?<=\\\\[nrt]))(?<!(?:max|input|output|total|cached|prompt|completion)[_-])(?:(?:access|refresh|auth|api|id|bot|session)[ _-]?)?(?:token|令牌)[\"']?[ \\t]{0,16}[:：=][ \\t]{0,16}([\"'])(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[a-z0-9_+-]{0,255}[a-z])(?=[a-z0-9_+-]{0,255}\\d)([a-z0-9_+-]{8,256}={0,2})\\1",
+    "flags": "gi",
+    "group": 2,
+    "enabled": false
+  },
+  {
+    "id": "bearer",
+    "category": "tok",
+    "pattern": "(?:\\b|(?<=\\\\[nrt]))Bearer[ \\t]+(?!oneui_(?:pwd|tok|sec|key)_|RM|REDACTED|MASKED|REPLACEME|PLACEHOLDER|YOUR[_-]|[X*]{3}|\\.{2}|[/$<%{~])(?=[\\w.~+/-]*[a-z])(?=[\\w.~+/-]*\\d)([\\w.~+/-]{12,}={0,2})(?=$|[\\s\"'\\x60，。；、！？]|\\\\(?:[nrt]|[\"']))",
+    "flags": "gi",
+    "group": 1,
+    "enabled": false
+  }
+]

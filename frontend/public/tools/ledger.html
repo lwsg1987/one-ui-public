@@ -1,0 +1,159 @@
+<div class="wrap">
+
+  <div class="top">
+    <div class="spacer"></div>
+    <div class="chip-row" id="syncBtns" style="margin:0"></div>
+    <button class="ghost" data-action="exportCsv">导出 CSV</button>
+    <button class="ghost" data-action="openSettings">⚙ 设置</button>
+    <button class="primary" data-action="openItem">+ 添加订阅</button>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>续费提醒 <span class="tag" id="remTag">—</span></h3>
+      <div id="rems"><div class="empty">加载中…</div></div>
+    </div>
+    <div class="card">
+      <h3>支出结构 <span class="tag">折合 CNY / 月</span></h3>
+      <div id="dist"><div class="empty">加载中…</div></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h3>未来 12 个月现金流 <span class="tag">实际扣费月（年付不摊平，整笔落在账单月）</span></h3>
+    <div class="months" id="months"></div>
+  </div>
+
+  <div class="card">
+    <h3>全部条目 <span class="tag" id="itemTag">—</span>
+      <div class="spacer" style="flex:1"></div>
+    </h3>
+    <div class="tbl-wrap"><table>
+      <thead><tr>
+        <th>名称</th><th>供应商</th><th>类别</th><th class="num">原价</th><th>周期</th>
+        <th class="num">折合 ¥/月</th><th>下次续费</th><th>状态</th><th>操作</th>
+      </tr></thead>
+      <tbody id="tbody"><tr><td colspan="9" class="empty">加载中…</td></tr></tbody>
+    </table></div>
+  </div>
+
+  <p class="foot">
+    <span id="stamp"></span>
+  </p>
+</div>
+
+<!-- 条目 modal -->
+<dialog class="mask" id="itemMask" aria-labelledby="itemTitle">
+  <div class="modal">
+    <button class="close ghost tiny" data-action="closeMask" data-value="itemMask" aria-label="关闭">✕</button>
+    <h2 id="itemTitle">添加订阅</h2>
+    <div class="hint">金额填原币，周期决定怎么摊成月成本；一次性 / 试用不计入经常性支出。</div>
+    <div class="frm">
+      <div class="full"><label for="f_name">名称 *</label><input id="f_name" placeholder="netcup RS 1000 / Claude Pro"></div>
+      <div><label for="f_provider">供应商</label>
+        <select id="f_provider">
+          <option>netcup</option><option>hetzner</option><option>openrouter</option>
+          <option>opencode</option><option>google</option><option>openai</option>
+          <option>anthropic</option><option>github</option><option>cloudflare</option>
+          <option>custom</option><option>other</option>
+        </select></div>
+      <div><label for="f_category">类别</label>
+        <select id="f_category">
+          <option value="vps">vps</option><option value="ai">ai</option>
+          <option value="domain">domain</option><option value="saas">saas</option>
+          <option value="other">other</option>
+        </select></div>
+      <div><label for="f_amount">金额</label><input id="f_amount" type="number" step="0.01" value="0"></div>
+      <div><label for="f_currency">币种</label>
+        <select id="f_currency"><option>CNY</option><option>USD</option><option>EUR</option>
+          <option>GBP</option><option>JPY</option><option>HKD</option><option>SGD</option><option>TWD</option></select></div>
+      <div><label for="f_cycle">计费周期</label>
+        <select id="f_cycle">
+          <option value="monthly">每月</option><option value="quarterly">每季</option>
+          <option value="semiannual">半年</option><option value="yearly">每年</option>
+          <option value="weekly">每周</option><option value="oneoff">一次性</option>
+          <option value="trial">试用</option>
+        </select></div>
+      <div><label for="f_status">状态</label>
+        <select id="f_status"><option value="active">active</option>
+          <option value="paused">paused</option><option value="cancelled">cancelled</option></select></div>
+      <div class="full renewal-fields">
+        <div><label for="f_renewal">下次续费日（当地）</label><input id="f_renewal" type="date"></div>
+        <div><label for="f_renew_tz">账单时区</label>
+          <select id="f_renew_tz">
+            <option value="">不换算（北京时间）</option>
+            <option value="Europe/Berlin">欧洲/柏林 CET·CEST（自动跟随夏令时）</option>
+            <option value="Europe/London">欧洲/伦敦</option>
+            <option value="Europe/Amsterdam">欧洲/阿姆斯特丹</option>
+            <option value="America/New_York">美东</option>
+            <option value="America/Los_Angeles">美西</option>
+            <option value="Asia/Singapore">新加坡</option>
+            <option value="Asia/Tokyo">东京</option>
+            <option value="UTC">UTC</option>
+          </select></div>
+        <div><label for="f_renew_time">时刻（留空=自动算）</label><input id="f_renew_time" type="time" step="60"></div>
+      </div>
+      <div><label for="f_auto">自动续费</label>
+        <select id="f_auto"><option value="1">是</option><option value="0">否</option></select></div>
+      <div class="full"><label for="f_notes">备注</label><textarea id="f_notes" placeholder="区域 / 配置 / 用途 / 账号"></textarea></div>
+    </div>
+    <div class="actions">
+      <button class="ghost" data-action="closeMask" data-value="itemMask">取消</button>
+      <button class="primary" data-action="saveItem" id="itemSave">保存</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 设置 modal -->
+<dialog class="mask" id="setMask" aria-labelledby="ledgerSettingsTitle">
+  <div class="modal">
+    <button class="close ghost tiny" data-action="closeMask" data-value="setMask" aria-label="关闭">✕</button>
+    <h2 id="ledgerSettingsTitle">账本设置</h2>
+
+    <h3 style="font-size:13px;color:var(--txt-dim);margin:6px 0 10px">汇率（→ CNY）</h3>
+    <div style="display:flex;gap:9px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <button class="tiny" data-action="refreshFx">↻ 立即更新汇率</button>
+      <span id="fxMeta" style="color:var(--txt-faint);font-size:11.5px"></span>
+    </div>
+    <div class="frm" id="fxBox"></div>
+    <h3 style="font-size:13px;color:var(--txt-dim);margin:18px 0 10px">提醒阈值（天，逗号分隔）</h3>
+    <input aria-label="提醒阈值（天）" id="s_alert" placeholder="3,7,14,30">
+    <h3 style="font-size:13px;color:var(--txt-dim);margin:18px 0 10px">Hetzner Cloud</h3>
+    <div class="frm">
+      <div class="full"><label>API Token</label><input type="password" autocomplete="off" id="s_hetzner_token" placeholder="Read 权限即可"></div>
+    </div>
+    <h3 style="font-size:13px;color:var(--txt-dim);margin:18px 0 10px">netcup CCP</h3>
+    <div class="frm">
+      <div><label for="s_netcup_customer">客户号</label><input id="s_netcup_customer"></div>
+      <div><label>API Key</label><input type="password" autocomplete="off" id="s_netcup_apikey"></div>
+      <div><label>API Password</label><input type="password" autocomplete="off" id="s_netcup_apipassword"></div>
+      <div><label for="s_netcup_endpoint">API 端点</label><input id="s_netcup_endpoint"></div>
+    </div>
+    <h3 style="font-size:13px;color:var(--txt-dim);margin:18px 0 10px">OpenRouter</h3>
+    <div class="frm"><div class="full"><label>API Key</label><input type="password" autocomplete="off" id="s_openrouter_key"></div></div>
+    <h3 style="font-size:13px;color:var(--txt-dim);margin:18px 0 10px">OpenCode</h3>
+    <div class="frm">
+      <div><label for="s_opencode_base">API Base</label><input id="s_opencode_base" placeholder="https://opencode.ai/api/v1"></div>
+      <div><label>Token</label><input type="password" autocomplete="off" id="s_opencode_token"></div>
+    </div>
+    <div class="actions">
+      <button class="ghost" data-action="testAll">测试连通性</button>
+      <button class="ghost" data-action="closeMask" data-value="setMask">取消</button>
+      <button class="primary" data-action="saveSettings">保存设置</button>
+    </div>
+    <div class="sync-out" id="testOut" style="margin-top:14px"></div>
+  </div>
+</dialog>
+
+<!-- 同步结果 modal -->
+<dialog class="mask" id="syncMask" aria-labelledby="syncTitle">
+  <div class="modal">
+    <button class="close ghost tiny" data-action="closeMask" data-value="syncMask" aria-label="关闭">✕</button>
+    <h2 id="syncTitle">同步结果</h2>
+    <div class="sync-out" id="syncOut"></div>
+  </div>
+</dialog>
+
+<div id="toasts" aria-live="polite"></div>

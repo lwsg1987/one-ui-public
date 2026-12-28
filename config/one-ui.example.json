@@ -1,0 +1,20 @@
+{
+  "timezone": "",
+  "workspaceDir": "",
+  "pricingConfig": "",
+  "extraPath": [],
+  "codex": {
+    "providers": {
+      "example-provider": { "disableWebSearch": true }
+    },
+    "envFiles": [
+      "~/.codex/.env"
+    ]
+  },
+  "hindsightModelSync": false,
+  "titleApi": {
+    "baseUrl": "",
+    "model": "",
+    "envFiles": []
+  }
+}

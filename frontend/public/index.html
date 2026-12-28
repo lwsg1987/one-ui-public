@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <script type="module" src="/theme-init.js?v=ui-final-20261228"></script>
+  <title>oneUI · 智能体工作台</title>
+  <link rel="icon" href="/favicon.svg?v=audit-fix-20261224">
+  <link rel="stylesheet" href="/style.css?v=composer-model-label-20261228">
+  <link rel="stylesheet" href="/studio.css?v=composer-model-label-20261228">
+  <link rel="modulepreload" href="/js/api.js">
+  <link rel="modulepreload" href="/js/cache.js">
+  <link rel="modulepreload" href="/js/composer.js">
+  <link rel="modulepreload" href="/js/composer_helpers.js">
+  <link rel="modulepreload" href="/js/config.js">
+  <link rel="modulepreload" href="/js/diagnostics.js">
+  <link rel="modulepreload" href="/js/dom.js">
+  <link rel="modulepreload" href="/js/handoff.js">
+  <link rel="modulepreload" href="/js/icons.js">
+  <link rel="modulepreload" href="/js/input.js">
+  <link rel="modulepreload" href="/js/markdown.js">
+  <link rel="modulepreload" href="/js/messages.js">
+  <link rel="modulepreload" href="/js/modals.js">
+  <link rel="modulepreload" href="/js/model-picker.js">
+  <link rel="modulepreload" href="/js/model_options.js">
+  <link rel="modulepreload" href="/js/models.js">
+  <link rel="modulepreload" href="/js/notify.js">
+  <link rel="modulepreload" href="/js/quota.js">
+  <link rel="modulepreload" href="/js/read-state.js">
+  <link rel="modulepreload" href="/js/redaction.js">
+  <link rel="modulepreload" href="/js/sessions.js">
+  <link rel="modulepreload" href="/js/settings.js">
+  <link rel="modulepreload" href="/js/sidebar.js">
+  <link rel="modulepreload" href="/js/sse.js">
+  <link rel="modulepreload" href="/js/state.js">
+  <link rel="modulepreload" href="/js/storage.js">
+  <link rel="modulepreload" href="/js/sysinfo.js">
+  <link rel="modulepreload" href="/js/tasks.js">
+  <link rel="modulepreload" href="/js/utils.js">
+  <link rel="modulepreload" href="/js/vault.js">
+</head>
+<body class="studio">
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <defs>
+      <symbol id="ico-handoff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+      <symbol id="ico-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+      <symbol id="ico-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1.5"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></symbol>
+      <symbol id="ico-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></symbol>
+    </defs>
+  </svg>
+  <div class="app">
+    <div id="drawerMask" class="drawer-mask hidden" aria-hidden="true"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="会话侧边栏">
+      <div class="brand">
+        <div class="brand-mark" title="oneUI 品牌标识" aria-label="oneUI 品牌标识">
+          <svg viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="11" fill="var(--accent)"/><path d="M8 16a10.5 10.5 0 1 0 17-6" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round" opacity=".77"/><path d="m11 14 8.5-6.5v15" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="brand-info">
+          <div class="brand-title-row">
+            <b>oneUI</b>
+            <span class="brand-ver">v2.0.0-rc.1</span>
+          </div>
+          <small>Unified Agent Studio</small>
+        </div>
+        <button id="closeDrawer" class="icon-btn sidebar-collapse-btn" type="button" title="收起侧边栏 (Ctrl+B)" aria-label="收起侧边栏">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="m15 9-3 3 3 3"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-top-controls">
+        <div class="search-box">
+          <svg class="search-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="sessionSearch" type="search" placeholder="搜索会话、模型 (Ctrl+K)" autocomplete="off" aria-label="搜索会话标题、智能体或模型">
+          <button id="searchClear" class="search-clear hidden" type="button" title="清空搜索" aria-label="清空搜索">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sessions-heading">
+        <div class="sessions-label" id="sessionsLabel">最近会话</div>
+        <button id="archiveToggle" class="archive-toggle" type="button" title="显示已归档会话" aria-label="显示已归档会话" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ico-archive"/></svg>
+        </button>
+      </div>
+      <div id="sessions" class="sessions" aria-label="会话列表"></div>
+
+      <div class="sidebar-footer">
+        <div class="quota-card">
+          <div class="quota-head">
+            <span id="quotaTitle">当前额度</span>
+            <button id="quotaRefresh" class="icon-btn sm" type="button" title="刷新额度" aria-label="刷新额度">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+          </div>
+          <div id="quotaBody" class="quota-body">加载中…</div>
+        </div>
+        <nav class="studio-tools" aria-label="常用工具">
+          <a id="geminiAppLink" class="stats-top-btn topbar-icon-btn" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer" title="在新标签页打开 Gemini 网页版" aria-label="在新标签页打开 Gemini 网页版">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2c.3 5.2 4.8 9.7 10 10-5.2.3-9.7 4.8-10 10-.3-5.2-4.8-9.7-10-10 5.2-.3 9.7-4.8 10-10Z"/></svg><span>打开 Gemini</span>
+          </a>
+          <button id="vaultBtn" class="stats-top-btn topbar-icon-btn" type="button" title="打开黑盒密码本" aria-label="打开黑盒密码本">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg><span>黑盒密码本</span>
+          </button>
+          <button id="settingsBtn" class="stats-top-btn topbar-icon-btn" type="button" title="打开 oneUI 设置" aria-label="打开 oneUI 设置">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.35 5.8a6.9 6.9 0 0 1 1.72.72l2.56-.5 1.45 1.45-.5 2.56c.3.53.54 1.1.72 1.72L21.5 13.1v2.05l-2.2 1.3a6.9 6.9 0 0 1-.72 1.72l.5 2.56-1.45 1.45-2.56-.5a6.9 6.9 0 0 1-1.72.72L12 24.5l-2.05-1.1a6.9 6.9 0 0 1-1.72-.72l-2.56.5-1.45-1.45.5-2.56a6.9 6.9 0 0 1-.72-1.72l-2.2-1.3V13.1l2.2-1.3c.18-.62.42-1.19.72-1.72l-.5-2.56 1.45-1.45 2.56.5c.53-.3 1.1-.54 1.72-.72L9.95 3.5H12Z" transform="scale(.82) translate(2.6 2.6)"/><circle cx="12" cy="14" r="2.4"/></svg><span>设置</span>
+          </button>
+          <a id="statsLink" class="stats-top-btn" href="/stats.html" target="_blank" rel="noopener noreferrer" title="在新标签页查看多智能体 Token 使用统计" aria-label="用量统计">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+            <span>用量统计</span>
+          </a>
+          <button id="hostStatusBtn" class="stats-top-btn topbar-icon-btn" type="button" title="本机状态" aria-label="本机状态" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M8 22h8m-4-4v4M5 11h3l2.5-4 3 7 2-3H19"/></svg><span>本机状态</span>
+          </button>
+          <button id="ledgerBtn" class="stats-top-btn topbar-icon-btn" type="button" title="订阅账本" aria-label="订阅账本" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M5 5v14m6-12h5m-5 5h4"/></svg><span>订阅账本</span>
+          </button>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="chat-header">
+        <div class="topbar">
+        <div class="topbar-left">
+          <button id="menuBtn" class="icon-btn sidebar-expand-btn" type="button" title="展开侧边栏 (Ctrl+B)" aria-label="展开侧边栏">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="m13 9 3 3-3 3"/></svg>
+          </button>
+          <div class="title-wrap">
+            <h1 id="title">新对话</h1>
+            <span id="state" class="state-pill">就绪</span>
+            <button id="reconnect" class="reconnect-btn hidden" type="button" title="重新连接当前会话事件流" aria-label="重新连接当前会话事件流">重新连接</button>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="focusToggle" type="button" class="studio-icon" aria-pressed="false" title="专注模式" aria-label="专注模式">
+            <svg viewBox="0 0 24 24"><path d="M9 4H5q-1 0-1 1v4m11-5h4q1 0 1 1v4M4 15v4q0 1 1 1h4m6 0h4q1 0 1-1v-4"/></svg>
+          </button>
+          <button id="messageSearchBtn" class="stats-top-btn topbar-icon-btn" type="button" title="查找当前会话内容 (Ctrl+F)" aria-label="查找当前会话内容 (Ctrl+F)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          </button>
+          <button id="tasksBtn" class="stats-top-btn" type="button" title="查看所有正在运行的任务" aria-label="查看所有正在运行的任务">
+            <span>任务</span><b id="tasksBadge" class="topbar-badge hidden">0</b>
+          </button>
+          <button id="diagnosticBtn" class="stats-top-btn hidden" type="button" title="查看最近错误详情" aria-label="查看最近错误详情">
+            <span>错误详情</span>
+          </button>
+          <button id="monitorBtn" type="button" class="studio-icon" aria-label="查看 CPU、内存、磁盘和网络" title="服务器监控">
+            <svg viewBox="0 0 24 24"><path d="M2 12h5l4-9 4 18 3-9h4"/></svg>
+            <span id="sysinfoBar" class="sysinfo-bar" title="本机实时状态（每 2.5 秒刷新）">
+              <span class="sys-loading">状态加载中…</span>
+            </span>
+          </button>
+          <button id="moreTools" type="button" class="studio-icon" aria-label="更多工具" title="更多工具">
+            <svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.2M12 12h.2M19 12h.2"/></svg>
+          </button>
+        </div>
+        </div>
+        <button id="liveSteps" class="hidden" type="button" aria-haspopup="dialog" aria-controls="runDetails"
+                aria-label="查看本轮执行明细" aria-describedby="runCount runActivity" title="查看本轮执行明细">
+          <span class="run-label">正在运行</span>
+          <span id="runCount"></span>
+          <span id="runActivity" aria-live="polite"></span>
+        </button>
+      </header>
+
+      <div class="messages-stage">
+        <section id="messages" class="messages" aria-live="polite">
+          <div id="empty" class="empty">
+            <div class="empty-mark" aria-hidden="true">
+<svg width="24" height="24" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="11" fill="var(--accent)"/><path d="M8 16a10.5 10.5 0 1 0 17-6" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round" opacity=".77"/><path d="m11 14 8.5-6.5v15" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h2>今天想一起完成什么？</h2>
+            <p>在同一个工作台无缝切换 多个智能体，支持直接拖入或粘贴图片与文件。</p>
+          </div>
+        </section>
+
+        <div id="scrollNav" class="scroll-nav" aria-label="聊天记录快捷滚动">
+          <button id="scrollTopBtn" class="scroll-nav-btn scroll-nav-top" type="button" title="移动到顶部" aria-label="移动到顶部">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 19V5"/>
+              <path d="m5 12 7-7 7 7"/>
+            </svg>
+          </button>
+          <button id="scrollBottomBtn" class="scroll-nav-btn scroll-nav-bottom" type="button" title="移动到底部" aria-label="移动到底部">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14"/>
+              <path d="m19 12-7 7-7-7"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <footer class="composer-wrap">
+        <div id="composer" class="composer">
+          <div id="queueBar" class="queue-bar hidden" aria-live="polite"></div>
+          <div id="attachList" class="attach-list hidden"></div>
+          <div id="composerRedactionHint" class="composer-redaction-hint hidden" aria-live="polite"></div>
+          <textarea autocomplete="off" id="input" rows="1" placeholder="输入任务，或粘贴、拖入文件…" title="Enter 发送，Shift+Enter 换行" aria-label="输入任务，Enter 发送，Shift+Enter 换行"></textarea>
+          <div class="composer-row">
+            <div class="composer-left">
+              <input id="fileInput" type="file" multiple class="hidden">
+              <button id="attachBtn" class="attach-btn" type="button" title="上传文件（支持图片、PDF、代码等，最大 25MB）" aria-label="上传文件">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <select id="backendSelect" class="pill-select backend-pill" aria-label="选择智能体" title="模型和思考档位会按智能体分别记住"></select>
+              <button id="composerNewChat" class="composer-action" type="button" title="新建对话或打开空白会话" aria-label="新建对话">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <span class="model-pill">
+                <select id="model" class="pill-select" aria-label="选择模型"></select>
+                <span id="compactModel" class="pill-select" aria-hidden="true"></span>
+                <button type="button" id="modelTrigger" class="pill-select hidden" aria-haspopup="dialog" aria-controls="modelPicker" aria-expanded="false">
+                  <span><span id="modelProvider"></span><span id="modelName"></span></span>
+                </button>
+              </span>
+              <select id="effort" class="pill-select effort-pill" aria-label="思考档位"></select>
+              <button id="modelRefreshBtn" class="model-refresh-btn" type="button" title="刷新当前智能体模型清单" aria-label="刷新模型清单">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <path d="M21 3v6h-6"/>
+                </svg>
+              </button>
+              <button id="modelCheckBtn" class="model-check-btn" type="button" title="检测模型（触发 self-model-check）" aria-label="检测模型">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11 2v2"/>
+                  <path d="M5 2v2"/>
+                  <path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/>
+                  <path d="M8 15a6 6 0 0 0 12 0v-3"/>
+                  <circle cx="20" cy="10" r="2"/>
+                </svg>
+                <span>检测模型</span>
+              </button>
+            </div>
+            <div class="composer-right">
+              <div id="sendModeMenu" class="send-mode-menu hidden" role="menu" aria-label="选择发送方式">
+                <button class="send-mode-opt active" type="button" role="menuitem" data-mode="queue">
+                  <span class="send-mode-main">
+                    <b>排队执行</b>
+                    <small>当前回复完成后自动发送</small>
+                  </span>
+                  <kbd>Enter</kbd>
+                </button>
+                <button class="send-mode-opt" type="button" role="menuitem" data-mode="revise">
+                  <span class="send-mode-main">
+                    <b>修正执行</b>
+                    <small>中止当前任务，合并上次消息重发</small>
+                  </span>
+                </button>
+              </div>
+              <button id="stop" class="stop hidden" type="button" title="停止智能体执行（主区连按两次 Esc）" aria-label="停止智能体执行">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <span>停止</span>
+              </button>
+              <button id="send" class="send composer-action" type="button" title="发送消息 (Enter)" aria-label="发送消息">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+    <dialog id="runDetails" aria-labelledby="runDetailsTitle">
+      <div class="run-sheet">
+        <div class="run-sheet-head">
+          <h2 id="runDetailsTitle">本轮执行明细</h2>
+          <span id="runDetailsCount" aria-live="polite"></span>
+          <form method="dialog">
+            <button type="submit" aria-label="关闭执行明细" autofocus>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+            </button>
+          </form>
+        </div>
+        <p id="runDetailsEmpty">等待第一步执行记录…</p>
+        <ol id="runDetailsList" aria-label="执行步骤" tabindex="0"></ol>
+      </div>
+    </dialog>
+    <dialog id="modelPicker" aria-labelledby="modelHeading">
+      <div class="picker-head">
+        <button id="modelBack" type="button" aria-label="返回供应商列表">‹</button>
+        <strong id="modelHeading"></strong>
+        <button id="modelClose" type="button" aria-label="关闭模型选择">×</button>
+      </div>
+      <div class="picker-search">
+        <input id="modelSearch" type="search" placeholder="筛选模型或供应商…" autocomplete="off" spellcheck="false" aria-label="筛选模型或供应商">
+      </div>
+      <div id="modelChoices"></div>
+      <section id="modelHistory" aria-label="最近使用">
+        <strong>最近使用</strong>
+        <div id="modelRecents"></div>
+      </section>
+    </dialog>
+  </div>
+
+  <div id="previewModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div id="previewBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="previewTitle">文件预览</b>
+          <small id="previewMeta"></small>
+        </div>
+        <div class="preview-actions">
+          <button id="previewToggleMode" class="preview-btn hidden" type="button">查看原文</button>
+          <button id="previewCopy" class="preview-btn" type="button">复制</button>
+          <a id="previewDownload" class="preview-btn primary" href="#" download>下载</a>
+          <button id="previewClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="previewNotice" class="preview-notice hidden"></div>
+      <div id="previewBody" class="preview-body"></div>
+    </div>
+  </div>
+
+  <div id="handoffModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="handoffTitle">
+    <div id="handoffBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog handoff-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="handoffTitle">跨智能体一键转交</b>
+          <small id="handoffSubtitle">携带当前会话上下文，交给另一个智能体继续处理</small>
+        </div>
+        <button id="handoffClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="handoff-body">
+        <div class="handoff-field">
+          <label>目标智能体</label>
+          <div id="handoffTargets" class="handoff-targets"></div>
+        </div>
+        <div class="handoff-field">
+          <label for="handoffCount">携带最近上下文消息数</label>
+          <select id="handoffCount" class="handoff-select">
+            <option value="2">最近 2 条（仅最后一轮）</option>
+            <option value="6" selected>最近 6 条（推荐）</option>
+            <option value="12">最近 12 条（深度接力）</option>
+            <option value="20">最近 20 条（完整回顾）</option>
+          </select>
+        </div>
+        <div class="handoff-field">
+          <label for="handoffNote">转交附言（可选）</label>
+          <textarea id="handoffNote" rows="3" placeholder="例如：请基于上述定位直接修改代码并运行测试，或请帮我交叉审查上面的方案…"></textarea>
+        </div>
+        <div class="handoff-actions">
+          <button id="handoffFillBtn" class="preview-btn" type="button">填入对方输入框微调</button>
+          <button id="handoffSendBtn" class="preview-btn primary" type="button">直接转交并发送</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="tasksModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="tasksTitle">
+    <div id="tasksBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog tasks-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="tasksTitle">运行中的任务</b>
+          <small id="tasksMeta">正在读取各智能体的运行状态…</small>
+        </div>
+        <div class="preview-actions">
+          <button id="tasksRefresh" class="preview-btn" type="button">刷新</button>
+          <button id="tasksClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="tasksBody" class="preview-body tasks-body"></div>
+    </div>
+  </div>
+
+  <div id="messageSearchModal" class="preview-modal hidden" role="search" aria-labelledby="messageSearchTitle">
+    <div id="messageSearchBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog message-search-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="messageSearchTitle">查找当前会话</b>
+          <small id="messageSearchMeta">搜索用户消息、助手回复和工具步骤</small>
+        </div>
+        <button id="messageSearchClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="message-search-toolbar">
+        <input id="messageSearchInput" type="search" placeholder="查找 · Enter 下一条" autocomplete="off" aria-label="搜索当前会话内容">
+        <span id="messageSearchCount" class="message-search-count">0 条结果</span>
+        <button id="messageSearchPrev" class="preview-btn" type="button" disabled>上一个</button>
+        <button id="messageSearchNext" class="preview-btn primary" type="button" disabled>下一个</button>
+      </div>
+      <div id="messageSearchBody" class="preview-body message-search-body"></div>
+    </div>
+  </div>
+
+  <div id="vaultModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="vaultTitle">
+    <div id="vaultBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog vault-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="vaultTitle">黑盒密码本</b>
+          <small>AES-256-GCM 加密存储 · 智能体检索手工与临时区均可使用，凭据永不进模型上下文</small>
+        </div>
+        <div class="preview-actions">
+          <button id="vaultCreateBtn" class="preview-btn primary" type="button">新增凭据</button>
+          <button id="vaultRulesBtn" class="preview-btn" type="button" title="编辑正则脱敏规则（与手工凭据值同时生效）">脱敏规则</button>
+          <button id="vaultClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="vault-tabs" id="vaultTabs" role="tablist">
+        <button class="vault-tab active" type="button" role="tab" aria-selected="true" data-vault-tab="manual">
+          <span>我的凭据</span><b id="vaultManualCount" class="vault-tab-count">0</b>
+        </button>
+        <button class="vault-tab" type="button" role="tab" aria-selected="false" data-vault-tab="temp">
+          <span>临时脱敏</span><b id="vaultTempCount" class="vault-tab-count">0/1000</b>
+        </button>
+        <button class="vault-tab" type="button" role="tab" aria-selected="false" data-vault-tab="audit">
+          <span>审计日志</span>
+        </button>
+      </div>
+      <div class="vault-toolbar" id="vaultToolbar">
+        <input id="vaultSearch" class="vault-search-input" type="search" placeholder="按名称、说明或标签搜索凭据…" autocomplete="off">
+      </div>
+      <div id="vaultFormWrap" class="vault-form-wrap hidden">
+        <div class="vault-form-head"><b id="vaultFormTitle">新增手工凭据</b></div>
+        <div class="vault-form-grid">
+          <label class="vault-field">
+            <span>名称（智能体调用名）</span>
+            <input id="vaultNameInput" type="text" placeholder="如 prod_db_pass 或 面板密码" autocomplete="off">
+          </label>
+          <label class="vault-field">
+            <span>标签（逗号分隔，可选）</span>
+            <input id="vaultTagsInput" type="text" placeholder="如 vps, api, 生产" autocomplete="off">
+          </label>
+          <label class="vault-field vault-field-full">
+            <span>凭据值</span>
+            <textarea id="vaultValueInput" rows="2" placeholder="输入密码、API Key、Token 或私钥…" autocomplete="off"></textarea>
+          </label>
+          <label class="vault-field vault-field-full">
+            <span>说明（方便智能体与自己按用途检索）</span>
+            <input id="vaultDescInput" type="text" placeholder="写清用途，例如：演示环境管理口令" autocomplete="off">
+          </label>
+        </div>
+        <div class="vault-form-actions">
+          <button id="vaultCancelBtn" class="preview-btn" type="button">取消</button>
+          <button id="vaultSaveBtn" class="preview-btn primary" type="button">保存凭据</button>
+        </div>
+      </div>
+      <div id="vaultRulesWrap" class="vault-rules-wrap hidden">
+        <div class="vault-rules-head">
+          <div>
+            <b>脱敏规则（JSON 正则数组）</b>
+            <small id="vaultRulesMeta">与「我的凭据」中的手工凭据值共同生效；清空保存即仅按手工凭据值脱敏</small>
+          </div>
+          <div class="vault-rules-tools">
+            <button id="vaultRulesTemplateBtn" class="preview-btn vault-act-btn" type="button">填入常用示例</button>
+            <button id="vaultRulesFormatBtn" class="preview-btn vault-act-btn" type="button">格式化</button>
+            <button id="vaultRulesClearBtn" class="preview-btn vault-act-btn danger" type="button">清空</button>
+          </div>
+        </div>
+        <textarea id="vaultRulesInput" class="vault-rules-textarea" rows="11" spellcheck="false" placeholder='输入 JSON 正则规则数组，例如：&#10;[{"id":"api-sk","category":"key","pattern":"\\bsk-[A-Za-z0-9_-]{16,}\\b","flags":"g","group":0,"enabled":true}]'></textarea>
+        <div class="vault-rules-test">
+          <div class="vault-rules-test-row">
+            <input id="vaultRulesTestInput" type="text" placeholder="输入一段模拟文本试测上方规则（同时会检验手工凭据值）…" autocomplete="off">
+            <button id="vaultRulesTestBtn" class="preview-btn" type="button">试测规则</button>
+          </div>
+          <div id="vaultRulesTestResult" class="vault-rules-test-result hidden"></div>
+        </div>
+        <div class="vault-form-actions">
+          <button id="vaultRulesCancelBtn" class="preview-btn" type="button">返回列表</button>
+          <button id="vaultRulesSaveBtn" class="preview-btn primary" type="button">保存规则</button>
+        </div>
+      </div>
+      <div id="vaultList" class="vault-list"></div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div id="settingsBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog settings-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="settingsTitle">oneUI 设置</b>
+          <small>主题、入口偏好、时区与自动归档上限均保存在服务端</small>
+        </div>
+        <button id="settingsClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="settings-body">
+        <section class="settings-section">
+          <div class="settings-section-head"><b>强调色</b><small>选择按钮与消息气泡的强调色</small></div>
+          <div id="settingsThemes" class="theme-options"></div>
+        </section>
+        <section class="settings-section">
+          <div class="settings-section-head"><b>智能体</b><small>关闭后会隐藏对应入口，已有会话仍会保留</small></div>
+          <div id="settingsAgents" class="agent-settings"></div>
+        </section>
+        <section class="settings-section model-access">
+          <div class="settings-section-head"><b>模型接入</b><small>会话标题 · Hindsight 记忆归并与召回综合</small></div>
+          <div class="archive-limit-setting timezone-setting">
+            <label for="modelBaseUrl">模型端点</label>
+            <input id="modelBaseUrl" class="timezone-custom-input" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" disabled>
+            <label for="modelApiKey">API Key</label>
+            <div class="model-controls">
+              <input id="modelApiKey" class="timezone-custom-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入 API Key" disabled>
+              <button id="modelRefresh" class="preview-btn" type="button" disabled>刷新</button>
+            </div>
+            <label for="sharedModel">对话模型</label>
+            <div class="model-controls">
+              <select id="sharedModel" class="timezone-select" disabled><option value="">请先刷新模型列表</option></select>
+              <button id="sharedModelSave" class="preview-btn primary" type="button" disabled>保存</button>
+            </div>
+            <div class="archive-limit-copy">
+              <b id="modelAccessStatus" role="status" aria-live="polite"></b>
+              <small>支持公网 HTTPS 的 OpenAI 兼容接口。保存会测试一次对话，可能计费。配置变更会重启 Hindsight，记忆服务将短暂中断。</small>
+              <small>会话片段和相关记忆将发送到该端点。普通召回仍在本地检索，智能体对话模型保持不变。</small>
+            </div>
+          </div>
+        </section>
+        <section class="settings-section">
+          <div class="settings-section-head"><b>发送前凭据保护</b><small>所有会话共用</small></div>
+          <div class="archive-limit-setting timezone-setting">
+            <label for="redactionMode">文本检测</label>
+            <div class="timezone-controls">
+              <select id="redactionMode" class="timezone-select" disabled>
+                <option value="off">仅手工密码本和自定义规则</option>
+                <option value="local">加用本地严格规则</option>
+                <option value="ai">本地规则 + Privacy Filter</option>
+              </select>
+            </div>
+            <div class="archive-limit-copy">
+              <b id="redactionModeStatus" role="status" aria-live="polite"></b>
+              <small>Privacy Filter Q4 在本机识别疑似凭据，配合密码本和规则自动脱敏。</small>
+              <small>模型不可用时由本地规则继续检测。选择「这不是敏感凭据」后，该处会以原文发送并写入会话，仅本次有效。仅检查消息正文，不检查附件内容。</small>
+            </div>
+          </div>
+        </section>
+        <section class="settings-section">
+          <div class="settings-section-head"><b>完成提醒</b><small>智能体执行完成后动态闪烁标签页标题并播放低调提示音</small></div>
+          <div class="notify-settings">
+            <label class="agent-setting notify-toggle-row" for="notifySoundToggle">
+              <span class="agent-setting-main">
+                <span><b>播放完成提示音</b><small>回复完成后轻声提醒，可随时关闭或更换音效</small></span>
+              </span>
+              <input id="notifySoundToggle" type="checkbox" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+            <div class="notify-sound-row">
+              <select id="notifySoundSelect" class="timezone-select" aria-label="选择完成提示音"></select>
+              <button id="notifySoundPreview" class="preview-btn" type="button">试听</button>
+            </div>
+          </div>
+        </section>
+        <section class="settings-section">
+          <div class="settings-section-head"><b>时区设置</b><small>控制消息时间、系统时钟、额度重置与用量统计日界线</small></div>
+          <div class="archive-limit-setting timezone-setting">
+            <div class="archive-limit-copy">
+              <b>显示与统计时区</b>
+              <small id="timezonePreview">当前生效：加载中…</small>
+            </div>
+            <div class="timezone-controls">
+              <select id="timezoneSelect" class="timezone-select" aria-label="选择时区"></select>
+              <input id="timezoneCustomInput" class="timezone-custom-input hidden" type="text" placeholder="如 Europe/Berlin" autocomplete="off" aria-label="自定义 IANA 时区">
+              <button id="timezoneSave" class="preview-btn primary" type="button">保存</button>
+            </div>
+          </div>
+        </section>
+        <section class="settings-section">
+          <div class="settings-section-head"><b>自动归档</b><small>超过条数上限时自动归档较早的会话</small></div>
+          <div class="archive-limit-setting">
+            <div class="archive-limit-copy">
+              <b>最近会话保留上限</b>
+              <small>跨全部智能体合并计数（10–5000 条，默认 200），归档不删除记录，可随时恢复</small>
+            </div>
+            <div class="archive-limit-controls">
+              <input id="autoArchiveLimitInput" class="archive-limit-input" type="number" min="10" max="5000" step="10" value="200" aria-label="自动归档条数上限">
+              <span class="archive-limit-unit">条</span>
+              <button id="autoArchiveLimitSave" class="preview-btn primary" type="button">保存</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="diagnosticModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="diagnosticTitle">
+    <div id="diagnosticBackdrop" class="preview-backdrop"></div>
+    <div class="preview-dialog diagnostic-dialog">
+      <div class="preview-head">
+        <div class="preview-title-wrap">
+          <b id="diagnosticTitle">错误详情</b>
+          <small id="diagnosticMeta">最近一次错误诊断</small>
+        </div>
+        <div class="preview-actions">
+          <button id="diagnosticCopy" class="preview-btn" type="button">复制详情</button>
+          <button id="diagnosticClose" class="icon-btn sm" type="button" title="关闭 (Esc)" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <pre id="diagnosticBody" class="diagnostic-body"></pre>
+    </div>
+  </div>
+
+  <dialog id="studioPanel" aria-labelledby="panelTitle">
+    <header><strong id="panelTitle">工作台</strong><button class="studio-icon" id="closePanel" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+    <section id="monitorDetails" aria-label="服务器监控"></section>
+    <div id="toolList">
+      <div id="contextSummary"></div>
+      <div class="narrow-tools"><button type="button" id="panelFocus">专注模式</button><button type="button" id="panelMonitor">服务器监控</button></div>
+      <div id="toolShortcuts"  class="studio-tools"></div>
+      <button id="nightToggle" type="button" aria-pressed="false">深色模式</button>
+      <button id="compactToggle" type="button" aria-pressed="false">紧凑布局</button>
+      <details class="shortcut-help">
+        <summary>键盘快捷键</summary>
+        <label>新建与切换 <select id="shortcutMode"><option value="alt">Alt</option><option value="altShift">Alt + Shift</option><option value="off">关闭</option></select></label>
+        <p id="shortcutHint"></p>
+        <p>Ctrl / ⌘ + K 搜会话 · F 查消息 · B 切侧栏</p>
+        <p>Enter 发送 · Shift + Enter 换行 · 主区连按两次 Esc 停止</p>
+      </details>
+      <a href="/classic.html" id="classic" >切换到经典版</a>
+    </div>
+  </dialog>
+  <dialog id="workspaceTool" aria-labelledby="workspaceToolTitle">
+    <header class="workspace-tool-header">
+      <h2 id="workspaceToolTitle"></h2>
+      <form method="dialog">
+        <button class="studio-icon" type="submit" aria-label="关闭" title="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+    </header>
+    <div id="workspaceToolBody"></div>
+  </dialog>
+  <div id="toastWrap" class="toast-wrap" aria-live="assertive"></div>
+  <script type="module" src="/app.js?v=ui-final-20261228"></script>
+  <script type="module" src="/studio.js?v=ui-final-20261228"></script>
+</body>
+</html>

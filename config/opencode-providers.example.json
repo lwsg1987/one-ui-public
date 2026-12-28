@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "demo-provider": {
+      "baseUrl": "https://relay.example.com/v1",
+      "api": "openai-responses",
+      "envKey": "ONE_UI_DEMO_PROVIDER_API_KEY",
+      "reasoningContent": false
+    }
+  }
+}
