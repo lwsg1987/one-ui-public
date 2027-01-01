@@ -9,7 +9,7 @@ const residentAgents=['codex','agy','opencode','pi'];
 const agents=[...residentAgents,'hermes'];
 const runningCount=agents.length*3;
 const firstBatchCount=agents.length*4;
-const models=['mock/demo-model-plus','demo-carbon','mock/test','fixture/plain','default'];
+const models=['mock/demo-model-plus','demo-model-1','mock/test','fixture/plain','default'];
 const efforts=['high','low','default','off','default'];
 const fixture=a=>'/app/tests/fixtures/'+a+'.mjs';
 const run='/run/opencode-bridge';

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 const args = process.argv.slice(2);
 if (args[0] === 'models') {
-  console.log('demo-carbon-high\tCarbon (High)\ndemo-carbon-low\tCarbon (Low)');
+  console.log('demo-model-1-high\tDemo Model 1 (High)\ndemo-model-1-low\tDemo Model 1 (Low)');
   process.exit(0);
 }
 if (args[0] === 'usage') process.exit(1);
@@ -23,7 +23,7 @@ const reply = (id, result) => write({ id, result });
 const update = (sessionId, update) => write({ method: 'session/update', params: { sessionId, update } });
 const log = (method, fields = {}) => fs.appendFileSync('calls.jsonl', JSON.stringify({ method, pid: process.pid, ...fields }) + '\n');
 const options = () => [
-  { type: 'select', id: 'model', category: 'model', currentValue: 'default-model', options: [{ value: 'demo-carbon' }] },
+  { type: 'select', id: 'model', category: 'model', currentValue: 'default-model', options: [{ value: 'demo-model-1' }] },
   { type: 'select', id: 'thought_level', currentValue: 'high', options: [{ value: 'high' }, { value: 'low' }] },
   { type: 'select', id: 'mode', currentValue: 'accept-edits', options: [{ value: 'default' }] },
 ];
@@ -67,7 +67,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     log(method, { sessionId, text: prompt[0].text });
     if (prompt[0].text === 'crash') process.exit(7);
     const config = configs.get(sessionId);
-    assert.equal(config[0].currentValue, 'demo-carbon');
+    assert.equal(config[0].currentValue, 'demo-model-1');
     assert.equal(config[1].currentValue, 'low');
     assert.equal(config[2].currentValue, skipPermissions ? 'accept-edits' : 'default');
     if (skipPermissions) {

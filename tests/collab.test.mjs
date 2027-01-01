@@ -307,24 +307,24 @@ test('collab store V2 supports unrestricted dirs, V1->V2 migration, same-agent r
       projectDir: externalDir,
       roundTimeoutSec: 90,
       maxReworks: 2,
-      dispatcher: { id: 'dispatcher', enabled: true, backend: 'agy', model: 'neon-x', effort: 'high' },
+      dispatcher: { id: 'dispatcher', enabled: true, backend: 'agy', model: 'demo-model-1', effort: 'high' },
       reviewSlots: [
-        { id: 'r1', enabled: true, backend: 'agy', model: 'neon-l', effort: 'low' },
-        { id: 'r2', enabled: true, backend: 'agy', model: 'neon-h', effort: 'xhigh' },
+        { id: 'r1', enabled: true, backend: 'agy', model: 'demo-model-2', effort: 'low' },
+        { id: 'r2', enabled: true, backend: 'agy', model: 'demo-model-3', effort: 'xhigh' },
       ],
-      operateSlot: { id: 'operate', enabled: true, backend: 'agy', model: 'neon-op', effort: 'high' },
-      auditSlot: { id: 'audit', enabled: true, backend: 'agy', model: 'neon-au', effort: 'xhigh' },
+      operateSlot: { id: 'operate', enabled: true, backend: 'agy', model: 'demo-model-4', effort: 'high' },
+      auditSlot: { id: 'audit', enabled: true, backend: 'agy', model: 'demo-model-5', effort: 'xhigh' },
     });
     assert.equal(saved.roundTimeoutSec, 90);
     assert.equal(saved.maxReworks, 2);
     const reloaded = await store.readConfig();
     assert.equal(reloaded.projectDir, await fs.realpath(externalDir));
-    assert.equal(reloaded.dispatcher.model, 'neon-x');
-    assert.equal(reloaded.operateSlot.model, 'neon-op');
-    assert.equal(reloaded.auditSlot.model, 'neon-au');
+    assert.equal(reloaded.dispatcher.model, 'demo-model-1');
+    assert.equal(reloaded.operateSlot.model, 'demo-model-4');
+    assert.equal(reloaded.auditSlot.model, 'demo-model-5');
     assert.deepEqual(reloaded.reviewSlots.map((s) => [s.backend, s.model, s.effort]), [
-      ['agy', 'neon-l', 'low'],
-      ['agy', 'neon-h', 'xhigh'],
+      ['agy', 'demo-model-2', 'low'],
+      ['agy', 'demo-model-3', 'xhigh'],
     ]);
 
     // Corrupt active.lock must throw instead of silent takeover
@@ -441,7 +441,7 @@ test('collab V2 orchestrator runs preflight ask_user -> user answer -> serial re
       let reply = '';
       if (prompt.includes('阶段 0：调度员预检')) {
         reply = [
-          '已快速摸底项目目录，有一项关键偏好需要主人确认：',
+          '已检查示例项目，请确认一项设置：',
           '```collab-decision',
           JSON.stringify({
             action: 'ask_user',
@@ -535,13 +535,13 @@ test('collab V2 orchestrator runs preflight ask_user -> user answer -> serial re
       prompt: '请开发一套支持 Responses 协议的模块',
       roundTimeoutSec: 300,
       maxReworks: 1,
-      dispatcher: { id: 'dispatcher', enabled: true, backend: 'agy', model: 'neon-disp', effort: 'high' },
+      dispatcher: { id: 'dispatcher', enabled: true, backend: 'agy', model: 'demo-model-6', effort: 'high' },
       reviewSlots: [
         { id: 'r1', enabled: true, backend: 'opencode', model: 'fast-m', effort: 'low' },
-        { id: 'r2', enabled: true, backend: 'agy', model: 'neon-rev', effort: 'xhigh' },
+        { id: 'r2', enabled: true, backend: 'agy', model: 'demo-model-7', effort: 'xhigh' },
       ],
       operateSlot: { id: 'operate', enabled: true, backend: 'codex', model: 'codex-op', effort: 'high' },
-      auditSlot: { id: 'audit', enabled: true, backend: 'agy', model: 'neon-aud', effort: 'xhigh' },
+      auditSlot: { id: 'audit', enabled: true, backend: 'agy', model: 'demo-model-8', effort: 'xhigh' },
     });
 
     const sseEvents = [];
@@ -590,12 +590,12 @@ test('collab V2 orchestrator runs preflight ask_user -> user answer -> serial re
       ]
     );
     // Same agent (agy) reused cleanly across dispatcher, review_2, audit with exact configured model & effort!
-    assert.equal(callLog[0].model, 'neon-disp');
-    assert.equal(callLog[2].model, 'neon-rev');
+    assert.equal(callLog[0].model, 'demo-model-6');
+    assert.equal(callLog[2].model, 'demo-model-7');
     assert.equal(callLog[2].effort, 'xhigh');
     assert.equal(callLog[4].backend, 'codex');
     assert.equal(callLog[4].model, 'codex-op');
-    assert.equal(callLog[6].model, 'neon-aud');
+    assert.equal(callLog[6].model, 'demo-model-8');
 
     // Artifacts persisted on disk
     assert.match(await store.readTaskMarkdown(started.task.id, 'review_方案.md'), /评审 V2 终稿/);

@@ -562,12 +562,12 @@ const args = process.argv.slice(2);
 const emit = value => console.log(JSON.stringify(value));
 if (args[0] === 'models') {
   fs.appendFileSync(path.join(process.env.ONE_UI_WORKSPACE, 'catalog-calls'), 'models\\n');
-  console.log('demo-alpha-xhigh\\tDemo Alpha (XHigh)\\ndemo-carbon-low\\tDemo Carbon (Low)\\ndemo-carbon-high\\tDemo Carbon (High)');
+  console.log('demo-alpha-xhigh\\tDemo Alpha (XHigh)\\ndemo-model-1-low\\tDemo Model 1 (Low)\\ndemo-model-1-high\\tDemo Model 1 (High)');
 } else if (args[0] === 'usage') {
   if (args[1] !== '--json' || process.env.GEMINI_API_KEY) process.exit(2);
   emit({ status: 'SUCCESS', command: { data: { groups: [
-    { name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.5, reset_time: '2026-12-27T00:00:00Z' }] },
-    { name: 'Claude and GPT models', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: 0 }] },
+    { name: 'Demo Model Group', buckets: [{ id: 'demo-weekly', window: 'weekly', remaining_fraction: 0.5, reset_time: '2026-12-27T00:00:00Z' }] },
+    { name: 'Demo Partner Group', buckets: [{ id: 'demo-partner-5h', window: '5h', remaining_fraction: 0 }] },
   ] } } });
 } else {
   const prompt = args.at(-1);
@@ -636,7 +636,7 @@ if (args[0] === 'models') {
         }
         for (const backend of ['agy', 'codex', 'opencode']) {
           const updated = await fetch('http://127.0.0.1:' + server.address().port + '/api/' + backend + '/models', {
-            method: 'PATCH', headers, body: JSON.stringify({ model: 'demo-carbon', effort: 'low' }),
+            method: 'PATCH', headers, body: JSON.stringify({ model: 'demo-model-1', effort: 'low' }),
           });
           assert.equal(updated.status, 405);
           assert.equal(updated.headers.get('allow'), 'GET');
@@ -660,12 +660,12 @@ if (args[0] === 'models') {
 
         const usage = await (await fetch(base + '/usage?refresh=1')).json();
         assert.equal(usage.ok, true, JSON.stringify(usage));
-        assert.deepEqual(usage.groups.map(group => group.name), ['Gemini Models', 'Claude and GPT models']);
+        assert.deepEqual(usage.groups.map(group => group.name), ['Demo Model Group', 'Demo Partner Group']);
         assert.equal(usage.groups[0].buckets[0].percent, 50);
         assert.equal(usage.groups[1].buckets[0].percent, 0);
         assert.equal(usage.groups[1].buckets[0].reset_bj, '');
 
-        const model = 'demo-carbon';
+        const model = 'demo-model-1';
         const bad = await post('fresh', 'invalid', { model, effort: 'xhigh' });
         assert.equal(bad.status, 400);
         assert.match((await bad.json()).error, /xhigh/);
@@ -689,9 +689,9 @@ if (args[0] === 'models') {
         assert.deepEqual(calls.map(({ args, cwd }) => [
           cwd, args[args.indexOf('--conversation') + 1], args[args.indexOf('--model') + 1],
         ]), [
-          [nativeCwd, 'fresh', 'demo-carbon-high'],
-          [nativeCwd, 'legacy', 'demo-carbon-low'],
-          [nativeCwd, 'legacy', 'demo-carbon-low'],
+          [nativeCwd, 'fresh', 'demo-model-1-high'],
+          [nativeCwd, 'legacy', 'demo-model-1-low'],
+          [nativeCwd, 'legacy', 'demo-model-1-low'],
         ]);
         assert.equal(await fs.readFile('catalog-calls', 'utf8'), 'models\\n');
         assert.deepEqual(await fs.readFile(dbPath), originalDb);

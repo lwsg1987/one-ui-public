@@ -5,7 +5,8 @@ import { detectCredentials, redactTextForSend } from '../backend/lib/redaction.m
 
 const pass = 'Gd8mN5AzR14k';
 const symbolPass = 'ArPsqwfFmG&mn@';
-const strong = 'sk-proj-KBkX93109uZ32Pax3ed6QvU';
+// Use a low-entropy fixture that still matches the strict API key rule.
+const strong = 'sk-proj-' + 'Ab0'.repeat(7);
 const sample = '服务器登录密码是 ' + pass;
 const missed = '🙂 测试一下，密码是' + symbolPass;
 const scope = { backend: 'codex', sid: 'sessionA', clientMessageId: 'message001' };

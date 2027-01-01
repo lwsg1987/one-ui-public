@@ -94,7 +94,7 @@ test('fetchGatewayUsage handles missing key and mocked gateway fetch', async () 
         return {
           ok: true,
           async json() {
-            return { data: [{ provider: 'deepseek', name: 'DeepSeek', balance: '¥8.50' }] };
+            return { data: [{ provider: 'demo-relay-e', name: 'Demo Relay E', balance: '¥8.50' }] };
           },
         };
       },
@@ -102,7 +102,7 @@ test('fetchGatewayUsage handles missing key and mocked gateway fetch', async () 
     assert.equal(seenAuth, 'Bearer test-secret-key');
     assert.equal(ok.ok, true);
     assert.equal(ok.backend, 'opencode');
-    assert.deepEqual(ok.balances, [{ provider: 'deepseek', name: 'DeepSeek', balance: '¥8.50' }]);
+    assert.deepEqual(ok.balances, [{ provider: 'demo-relay-e', name: 'Demo Relay E', balance: '¥8.50' }]);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

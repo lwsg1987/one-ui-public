@@ -79,28 +79,28 @@ test('AGY resolves catalog effort aliases and preserves resume and attachment ar
 });
 
 test('AGY validates explicit efforts and resolves stale preferences and native model IDs', async () => {
-  const carbon = 'demo-carbon';
+  const demoModel = 'demo-model-1';
   const getModels = async () => ({
-    defaultModel: carbon,
+    defaultModel: demoModel,
     defaultEffort: 'high',
     _internalModels: [
-      { id: carbon, efforts: ['low', 'high'], rawByEffort: { low: carbon + '-low', high: carbon + '-high' } },
+      { id: demoModel, efforts: ['low', 'high'], rawByEffort: { low: demoModel + '-low', high: demoModel + '-high' } },
       { id: 'demo-studio', efforts: ['medium', 'high'], standalone: true },
     ],
   });
   const resolve = (session, options = {}) => resolveAgySelection({ session, getModels, ...options });
-  assert.equal((await resolve({})).modelArg, carbon + '-high');
-  assert.equal((await resolve({}, { model: carbon })).modelArg, carbon + '-low');
-  assert.equal((await resolve({ model: carbon, effort: 'xhigh' })).modelArg, carbon + '-low');
-  assert.equal((await resolve({ model: carbon, effort: 'high' })).modelArg, carbon + '-high');
-  assert.equal((await resolve({ model: carbon + '-high', effort: 'low' })).effort, 'high');
-  await assert.rejects(resolve({}, { model: carbon + '-high', effort: 'low' }), { code: 'AGY_UNSUPPORTED_EFFORT' });
+  assert.equal((await resolve({})).modelArg, demoModel + '-high');
+  assert.equal((await resolve({}, { model: demoModel })).modelArg, demoModel + '-low');
+  assert.equal((await resolve({ model: demoModel, effort: 'xhigh' })).modelArg, demoModel + '-low');
+  assert.equal((await resolve({ model: demoModel, effort: 'high' })).modelArg, demoModel + '-high');
+  assert.equal((await resolve({ model: demoModel + '-high', effort: 'low' })).effort, 'high');
+  await assert.rejects(resolve({}, { model: demoModel + '-high', effort: 'low' }), { code: 'AGY_UNSUPPORTED_EFFORT' });
   await assert.rejects(resolve({}, { model: 'unknown', effort: 'high' }), { code: 'AGY_UNKNOWN_MODEL' });
   assert.equal((await resolve({}, { model: 'demo-studio', effort: 'medium' })).effortArg, 'medium');
 
   const unavailable = async () => { throw new Error('catalog unavailable'); };
-  assert.equal((await resolve({}, { model: carbon + '-high', getModels: unavailable })).modelArg, carbon + '-high');
-  await assert.rejects(resolve({}, { model: carbon, effort: 'high', getModels: unavailable }),
+  assert.equal((await resolve({}, { model: demoModel + '-high', getModels: unavailable })).modelArg, demoModel + '-high');
+  await assert.rejects(resolve({}, { model: demoModel, effort: 'high', getModels: unavailable }),
     { code: 'AGY_MODELS_UNAVAILABLE' });
 });
 
@@ -977,7 +977,7 @@ env_key = "OFFLINE_KEY"
     fetchImpl,
     env: {},
     envExtras: {
-      RELAY_B_API_KEY: 'sk-astra-test',
+      RELAY_B_API_KEY: 'sk-relay-b-test',
       RELAY_C_API_KEY: 'sk-relay-c-test',
       INSECURE_KEY: 'sk-never-send-over-http',
       OFFLINE_KEY: 'sk-offline-test',

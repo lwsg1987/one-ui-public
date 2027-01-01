@@ -21,10 +21,10 @@ import { stripDuplicateQuestionBlocks } from '../frontend/public/js/questions.js
 test('normalizeQuestionGroup normalizes async and rpc request schemas safely', () => {
   const asyncGroup = buildAsyncQuestionGroupFromCodexItem({
     id: 'call_abc',
-    text: '确认迁移吗？\n- 确认迁移\n- 暂不修改',
+    text: '是否应用示例配置？\n- 确认迁移\n- 保留默认设置',
     delivery: 'async',
     questions: [
-      { title: '确认迁移吗？', options: ['确认迁移', '暂不修改'] },
+      { title: '是否应用示例配置？', options: ['确认迁移', '保留默认设置'] },
     ],
   });
   assert.equal(asyncGroup.id, 'call_abc');
@@ -33,7 +33,7 @@ test('normalizeQuestionGroup normalizes async and rpc request schemas safely', (
   assert.equal(asyncGroup.items.length, 1);
   assert.equal(asyncGroup.items[0].recommendedIndex, 0);
   assert.equal(asyncGroup.items[0].allowFreeText, true);
-  assert.deepEqual(asyncGroup.items[0].options, [{ label: '确认迁移' }, { label: '暂不修改' }]);
+  assert.deepEqual(asyncGroup.items[0].options, [{ label: '确认迁移' }, { label: '保留默认设置' }]);
 
   const rpcGroup = buildRequestQuestionGroupFromCodexRpc({
     id: 7,
@@ -141,10 +141,10 @@ test('normalizeMessage preserves valid assistant questions and strips invalid en
 });
 
 test('stripDuplicateQuestionBlocks removes matching rawText without touching surrounding prose', () => {
-  const raw = '主人，确认迁移吗？\n- 确认迁移，保留密码登录\n- 暂不修改';
-  const full = `先核对一下配置。\n\n${raw}\n\n另外 19877 已放行。`;
-  const stripped = stripDuplicateQuestionBlocks(full, [{ id: 'g1', rawText: raw, items: [{ title: '确认迁移吗？' }] }]);
-  assert.equal(stripped, '先核对一下配置。\n\n另外 19877 已放行。');
+  const raw = '是否应用示例配置？\n- 应用示例配置\n- 保留默认设置';
+  const full = `这是示例配置。\n\n${raw}\n\n示例端口为 8443。`;
+  const stripped = stripDuplicateQuestionBlocks(full, [{ id: 'g1', rawText: raw, items: [{ title: '是否应用示例配置？' }] }]);
+  assert.equal(stripped, '这是示例配置。\n\n示例端口为 8443。');
 });
 
 test('run_store rebuilds snapshot questions', async () => {

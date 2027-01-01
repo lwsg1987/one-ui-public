@@ -25,7 +25,7 @@ const productFile = '/work/collab-demo/output-app.html';
 let text = 'ok';
 if (prompt.includes('阶段 0：调度员预检')) {
   text = [
-    '预检完成，请主人确认部署方式：',
+    '预检完成，请确认部署选项：',
     '\`\`\`collab-decision',
     JSON.stringify({
       action: 'ask_user',

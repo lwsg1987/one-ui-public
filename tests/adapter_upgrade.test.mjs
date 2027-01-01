@@ -59,15 +59,15 @@ test('AGY lists subscription models and rejects former API routes', async t => {
   await write('fake.mjs', `#!/usr/bin/env node
 if (process.argv.slice(2).join(' ') !== 'models' || process.env.GEMINI_API_KEY) process.exit(3);
 if (process.env.FAIL === 'sub') process.exit(1);
-console.log('gemini-demo-high\\tDemo (High)');
+console.log('demo-model-2-high\\tDemo (High)');
 `);
   await run(`
     import agy, { resolveAgySelection } from './middleware/agy/lib/backends/agy.mjs';
     import { steerSession } from './lib/adapters.mjs';
     const select = model => resolveAgySelection({ model, session: {}, getModels: agy.fetchModels });
-    assert.deepEqual((await agy.fetchModels()).models.map(m => m.id), ['gemini-demo']);
-    assert.equal((await select('')).modelArg, 'gemini-demo-high');
-    await assert.rejects(select('gemini-api/gemini-demo'), { code: 'AGY_API_REMOVED' });
+    assert.deepEqual((await agy.fetchModels()).models.map(m => m.id), ['demo-model-2']);
+    assert.equal((await select('')).modelArg, 'demo-model-2-high');
+    await assert.rejects(select('gemini-api/demo-model-2'), { code: 'AGY_API_REMOVED' });
     process.env.FAIL = 'sub';
     await assert.rejects(agy.fetchModels(), { code: 'AGY_MODELS_UNAVAILABLE' });
     await assert.rejects(steerSession('agy','example123',{text:'demo'}),/不支持运行中插话/);
@@ -79,17 +79,17 @@ test('model catalogs reflect native default settings changed since discovery', a
   await fs.mkdir(path.join(dir, '.gemini', 'antigravity-cli'), { recursive: true });
   await fs.mkdir(path.join(dir, '.codex'), { recursive: true });
   await write('fake.mjs', `#!/usr/bin/env node
-console.log('gemini-demo-high\\tDemo (High)');
-console.log('gemini-demo-medium\\tDemo (Medium)');
+console.log('demo-model-2-high\\tDemo (High)');
+console.log('demo-model-2-medium\\tDemo (Medium)');
 `);
   await run(`
     import agy, { readAgyModelDefaults } from './middleware/agy/lib/backends/agy.mjs';
     import { readCodexModelDefaults } from './middleware/codex/lib/backends/codex.mjs';
     const catalog = await agy.fetchModels();
     await fs.writeFile('.gemini/antigravity-cli/settings.json', JSON.stringify({ model: 'Demo (Medium)' }));
-    assert.deepEqual(await readAgyModelDefaults(catalog), { defaultModel: 'gemini-demo', defaultEffort: 'medium' });
-    await fs.writeFile('.gemini/antigravity-cli/settings.json', JSON.stringify({ model: 'gemini-demo-high' }));
-    assert.deepEqual(await readAgyModelDefaults(catalog), { defaultModel: 'gemini-demo', defaultEffort: 'high' });
+    assert.deepEqual(await readAgyModelDefaults(catalog), { defaultModel: 'demo-model-2', defaultEffort: 'medium' });
+    await fs.writeFile('.gemini/antigravity-cli/settings.json', JSON.stringify({ model: 'demo-model-2-high' }));
+    assert.deepEqual(await readAgyModelDefaults(catalog), { defaultModel: 'demo-model-2', defaultEffort: 'high' });
     await fs.writeFile('.codex/config.toml', 'model_provider = "example"\\nmodel = "demo"\\nmodel_reasoning_effort = "medium"\\n');
     assert.deepEqual(await readCodexModelDefaults({}), { defaultModel: 'example/demo', defaultEffort: 'medium' });
   `);
