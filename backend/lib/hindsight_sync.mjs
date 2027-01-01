@@ -1,42 +1,105 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { performance } from 'node:perf_hooks';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { getDefaultVault } from './vault.mjs';
-import { ModelError } from './model_endpoint.mjs';
+import { ModelError, modelProtocol } from './model_endpoint.mjs';
 
 const run = promisify(execFile);
 const unit = process.env.ONE_UI_HINDSIGHT_MONITOR_UNIT || 'hindsight.service';
 
-async function systemctl(...args) {
-  const { stdout } = await run('/usr/bin/systemctl', [...args, '--', unit], { timeout: 95000 });
+async function systemctl(args, timeout = 95000) {
+  const { stdout } = await run('/usr/bin/systemctl', [...args, '--', unit], { timeout });
   return stdout.trim();
 }
 
-async function restartAndCheck(expected) {
-  const base = (process.env.ONE_UI_HINDSIGHT_URL || 'http://127.0.0.1:8888').replace(/\/+$/, '');
-  const healthUrl = new URL(base + '/health');
-  await systemctl('restart');
-  const pid = await systemctl('show', '-p', 'MainPID', '--value');
-  if (!/^[1-9]\d*$/.test(pid)) throw new Error('No Hindsight PID');
-  if (expected) {
-    const env = new Set((await fs.readFile('/proc/' + pid + '/environ', 'utf8')).split('\0'));
-    if (!Object.entries(expected).every(([key, value]) => env.has(key + '=' + value))) {
-      throw new Error('Hindsight environment mismatch');
+const startupMessages = {
+  'restart-failed': 'Hindsight 重启命令失败',
+  'startup-failed': 'Hindsight 启动失败（服务已停止）',
+  'readiness-timeout': 'Hindsight 在 180 秒内未就绪',
+  'status-unavailable': '无法读取 Hindsight 服务状态',
+  'environment-unavailable': '无法验证 Hindsight 运行配置',
+  'environment-mismatch': 'Hindsight 未加载新配置',
+};
+
+class HindsightStartupError extends Error {
+  constructor(code) {
+    super(startupMessages[code]);
+    this.code = code;
+  }
+}
+
+async function readHindsightState(timeout) {
+  const output = await systemctl(['show', '-p', 'ActiveState', '-p', 'MainPID'], timeout);
+  return Object.fromEntries(output.split('\n').map(line => line.split('=', 2)));
+}
+
+async function checkHindsightHealth(timeout) {
+  try {
+    const base = (process.env.ONE_UI_HINDSIGHT_URL || 'http://127.0.0.1:8888').replace(/\/+$/, '');
+    const res = await fetch(new URL(base + '/health'), {
+      signal: AbortSignal.timeout(timeout), redirect: 'error',
+    });
+    if (res.ok) return (await res.json())?.status === 'healthy';
+    await res.body?.cancel();
+  } catch {}
+  return false;
+}
+
+export async function waitForHindsightReady(expected, {
+  readState = readHindsightState,
+  readEnvironment = pid => fs.readFile('/proc/' + pid + '/environ', 'utf8'),
+  checkHealth = checkHindsightHealth,
+  now = () => performance.now(),
+  pause = sleep,
+} = {}) {
+  const deadline = now() + 180000;
+  const remaining = () => Math.max(0, Math.ceil(deadline - now()));
+  const expectedEntries = Object.entries(expected || {});
+  let stateSeen = false;
+  let verifiedPid;
+  while (remaining()) {
+    const state = await readState(Math.min(4000, remaining())).catch(() => null);
+    if (state?.ActiveState) stateSeen = true;
+    if (state?.ActiveState === 'failed' || state?.ActiveState === 'inactive') {
+      throw new HindsightStartupError('startup-failed');
     }
+    // Type=simple may be "active" before the API, database and local models are ready.
+    const pid = state?.MainPID;
+    if (state?.ActiveState === 'active' && /^[1-9]\d*$/.test(pid)) {
+      if (expectedEntries.length && verifiedPid !== pid) {
+        let raw;
+        try { raw = await readEnvironment(pid); }
+        catch (err) {
+          if (err.code !== 'ENOENT' && err.code !== 'ESRCH') {
+            throw new HindsightStartupError('environment-unavailable');
+          }
+        }
+        if (raw !== undefined) {
+          const env = new Set(raw.split('\0'));
+          if (!expectedEntries.every(([key, value]) => env.has(key + '=' + value))) {
+            throw new HindsightStartupError('environment-mismatch');
+          }
+          verifiedPid = pid;
+        }
+      }
+      if ((!expectedEntries.length || verifiedPid === pid) && remaining() &&
+          await checkHealth(Math.min(1500, remaining()))) return;
+    } else {
+      verifiedPid = undefined;
+    }
+    await pause(Math.min(2000, remaining()));
   }
-  for (let i = 0; i < 60; i++) {
-    try {
-      const res = await fetch(healthUrl, {
-        signal: AbortSignal.timeout(1500), redirect: 'error',
-      });
-      if (res.ok && (await res.json()).status === 'healthy') return;
-    } catch {}
-    await sleep(1000);
-  }
-  throw new Error('Hindsight readiness timeout');
+  throw new HindsightStartupError(stateSeen ? 'readiness-timeout' : 'status-unavailable');
+}
+
+async function restartAndCheck(expected) {
+  try { await systemctl(['restart']); }
+  catch { throw new HindsightStartupError('restart-failed'); }
+  await waitForHindsightReady(expected);
 }
 
 async function atomicWrite(file, text, owner) {
@@ -50,14 +113,15 @@ async function atomicWrite(file, text, owner) {
   }
 }
 
-export function buildHindsightEnv(original, { baseUrl, apiKey, model }) {
+export function buildHindsightEnv(original, { baseUrl, apiKey, model, protocol }) {
+  const provider = modelProtocol(protocol) === 'responses' ? 'openai-responses' : 'openai';
   // Values come from the validated model list and credentials. Use literal
   // systemd EnvironmentFile quoting, never a shell or interpolated command.
   const values = {};
   const drop = new Set();
   for (const role of ['CONSOLIDATION', 'REFLECT']) {
     const prefix = 'HINDSIGHT_API_' + role + '_LLM_';
-    for (const [field, value] of Object.entries({ PROVIDER: 'openai', BASE_URL: baseUrl, API_KEY: apiKey, MODEL: model })) {
+    for (const [field, value] of Object.entries({ PROVIDER: provider, BASE_URL: baseUrl, API_KEY: apiKey, MODEL: model })) {
       if (!value || /['\r\n\0]/.test(value)) throw new ModelError(400, '模型配置含不支持的字符');
       values[prefix + field] = value;
     }
@@ -110,7 +174,7 @@ async function pruneEncryptedBackups(dir) {
 
 export async function syncModel(config, {
   file, envFile = process.env.ONE_UI_HINDSIGHT_ENV_FILE,
-  active = () => systemctl('is-active', '--quiet'), restart = restartAndCheck,
+  active = () => systemctl(['is-active', '--quiet'], 4000), restart = restartAndCheck,
   encoding = modelConnectionEncoding(),
 }) {
   if (!envFile) throw new ModelError(503, '请先配置 ONE_UI_HINDSIGHT_ENV_FILE');
@@ -125,7 +189,8 @@ export async function syncModel(config, {
   const original = await fs.readFile(envFile, 'utf8');
   const { text, values } = buildHindsightEnv(original, config);
   const previous = old === null ? null : encoding.read(old);
-  const sameSettings = previous && ['baseUrl', 'apiKey', 'model'].every(key => previous[key] === config[key]);
+  const sameSettings = previous && ['baseUrl', 'apiKey', 'model'].every(key => previous[key] === config[key]) &&
+    modelProtocol(previous.protocol) === modelProtocol(config.protocol);
   if (original === text && sameSettings && encoding.isSealed(old)) return false;
 
   const next = encoding.write(config);
@@ -140,17 +205,23 @@ export async function syncModel(config, {
     if (original !== text) await restart(values);
     // Only switch title generation once Hindsight is healthy.
     await atomicWrite(file, next);
-  } catch {
+  } catch (err) {
+    const cause = err instanceof HindsightStartupError ? err.message : '模型同步失败';
     if (original !== text) {
+      let restored = false;
       try {
         if (await fs.readFile(envFile, 'utf8') !== text) throw new Error('Concurrent edit');
         await atomicWrite(envFile, original, owner);
+        restored = true;
         await restart();
-      } catch {
-        throw new ModelError(500, '同步失败，无法确认回滚结果，请检查 Hindsight 和备份 ' + path.basename(backup));
+      } catch (rollbackErr) {
+        const rollback = restored
+          ? '已写回原配置，但' + (rollbackErr instanceof HindsightStartupError ? rollbackErr.message : '无法确认 Hindsight 已恢复')
+          : '无法确认已写回原配置';
+        throw new ModelError(500, cause + '；' + rollback + '。请检查备份 ' + path.basename(backup));
       }
     }
-    throw new ModelError(502, '模型同步失败，已保留原配置');
+    throw new ModelError(502, cause + '，已保留原配置');
   }
   return true;
 }

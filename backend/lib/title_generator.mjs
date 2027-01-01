@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { hasSharedModel, readSharedModel } from './model_access.mjs';
-import { requestModel } from './model_endpoint.mjs';
+import { modelTextPayload, modelResponseText, requestModel } from './model_endpoint.mjs';
 import { setAutoSessionTitle, hasGeneratedSessionTitle } from './session_titles.mjs';
 import { hideNativeHistorySession } from './native_history.mjs';
 import { isSessionRunning, resolveBinary } from './runners.mjs';
@@ -225,33 +225,26 @@ async function runTextTitleApi(prompt, shared = null) {
   if (!baseUrl || !model) return null;
   const apiKey = shared ? shared.apiKey : await resolveTitleApiKey();
   if (!apiKey) return null;
-  const payload = {
-    model,
-    ...(!shared && { temperature: 0.2 }),
-    max_tokens: shared ? 160 : 60,
-    messages: [
-      { role: 'system', content: '你是一个会话标题生成器。只输出一个8到20字的中文短标题，不要解释，不要标点引号，不要JSON。' },
-      { role: 'user', content: prompt },
-    ],
-  };
-  let body;
+  const messages = [
+    { role: 'system', content: '你是一个会话标题生成器。只输出一个8到20字的中文短标题，不要解释，不要标点引号，不要JSON。' },
+    { role: 'user', content: prompt },
+  ];
   if (shared) {
-    body = await requestModel(shared, payload);
-  } else {
-    const res = await fetch(baseUrl + '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(TITLE_HTTP_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error('标题接口返回 HTTP ' + res.status);
-    body = await res.json();
+    const body = await requestModel(shared, modelTextPayload(shared, messages, 160));
+    const text = modelResponseText(shared, body);
+    if (!text) throw new Error('标题接口未返回有效文本');
+    return { text, sessionId: '' };
   }
+  const res = await fetch(baseUrl + '/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 60, messages }),
+    signal: AbortSignal.timeout(TITLE_HTTP_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error('标题接口返回 HTTP ' + res.status);
+  const body = await res.json();
   const text = extractTextContent(body?.choices?.[0]?.message?.content);
-  if (!text) {
-    if (shared) throw new Error('标题接口未返回有效文本');
-    throw new Error(`标题接口未返回有效文本 (${describeTitleApiResponse(body)})`);
-  }
+  if (!text) throw new Error(`标题接口未返回有效文本 (${describeTitleApiResponse(body)})`);
   return { text, sessionId: '' };
 }
 

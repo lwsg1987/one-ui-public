@@ -46,6 +46,8 @@ function buildStoredSummary(raw) {
     contentRevision: raw.contentRevision || undefined,
     messageCount: messages.length,
     firstUserContent,
+    ...(raw.hiddenInList === true ? { hiddenInList: true } : {}),
+    ...(raw.collabTaskId ? { collabTaskId: String(raw.collabTaskId) } : {}),
   };
 }
 
@@ -199,6 +201,8 @@ export async function createStoredSession(backend, fields = {}) {
     effort: String(fields.effort || ''),
     cliSessionId: fields.cliSessionId ? String(fields.cliSessionId) : '',
     cwd: String(fields.cwd || getWorkspaceDir()),
+    ...(fields.hiddenInList === true ? { hiddenInList: true } : {}),
+    ...(fields.collabTaskId ? { collabTaskId: String(fields.collabTaskId) } : {}),
     createdAt: now,
     updatedAt: now,
     messages: [],

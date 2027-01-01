@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { residentServer } from './codex_rpc.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   BLOCKED_ENV_KEYS, CODEX_HOME, HOME_DIR, appendAttachmentNotes, buildChildEnv, execFileAsync, findBinary, isCliToken, sanitizeCliToken, validatePromptArgument,
 } from './common.mjs';
 import { formatGenericToolStep, shortenDisplayPath } from './tools.mjs';
-import { dayStartMsInTimeZone, getBillingTimeZone, getCodexEnvFiles, getTimeZone } from '../config.mjs';
+import { dayStartMsInTimeZone, getBillingTimeZone, getCodexEnvFiles, getTimeZone, ROOT_DIR } from '../config.mjs';
 import { loadEnvFileMap, splitCodexModel } from '../utils.mjs';
 import {
   createAppServerRunner,
@@ -196,6 +197,43 @@ function extractModelEfforts(rawModel, catalogEntry, providerId) {
   return ['low', 'medium', 'high'];
 }
 
+async function readCatalogEntries(file) {
+  const cfg = JSON.parse(await fs.readFile(file, 'utf8'));
+  return Array.isArray(cfg?.models) ? cfg.models : [];
+}
+
+async function readCodexProfiles(codexHome, provider = '') {
+  if (provider && !/^[A-Za-z0-9_-]+$/.test(provider)) return [];
+  const script = fileURLToPath(new URL('./codex_profiles.py', import.meta.url));
+  const { stdout } = await execFileAsync(
+    '/usr/bin/python3', ['-I', script, codexHome, provider],
+    { timeout: 5_000, maxBuffer: MAX_MODELS_RESPONSE_BYTES },
+  ).catch(() => ({ stdout: '[]' }));
+  return JSON.parse(stdout);
+}
+
+async function readProfileModelConfig(provider, model) {
+  if (!provider) return null;
+  const [profile] = await readCodexProfiles(CODEX_HOME, provider);
+  if (!profile) return null;
+  const models = profile.catalog ? await readCatalogEntries(profile.catalog).catch(() => []) : [];
+  const entry = models.find((item) => item?.slug === model);
+  const config = {
+    ...profile.settings,
+    model_providers: { [provider]: profile.provider },
+  };
+  const context = entry?.max_context_window ?? entry?.context_window;
+  if (Number.isFinite(context)) {
+    config.model_context_window = Math.min(config.model_context_window ?? context, context);
+  }
+  if (entry?.supports_reasoning_summary_parameter === false) config.model_reasoning_summary = 'none';
+  const instructions = entry?.model_messages?.instructions_template ?? entry?.base_instructions;
+  return {
+    config,
+    ...(typeof instructions === 'string' ? { baseInstructions: instructions } : {}),
+  };
+}
+
 async function readCodexCatalogs(codexHome) {
   const catalogLists = new Map();
   const catalogMeta = new Map();
@@ -206,10 +244,9 @@ async function readCodexCatalogs(codexHome) {
       if (!f.endsWith('.json')) continue;
       const provider = f.replace(/\.json$/, '');
       try {
-        const cfg = JSON.parse(await fs.readFile(path.join(catalogDir, f), 'utf8'));
         const visible = [];
         const bySlug = new Map();
-        const models = Array.isArray(cfg?.models) ? cfg.models : [];
+        const models = await readCatalogEntries(path.join(catalogDir, f));
         for (let idx = 0; idx < models.length; idx++) {
           const m = models[idx];
           const slug = String(m?.slug || '').trim();
@@ -449,34 +486,54 @@ async function probeNativeOpenAIModels(codexHome, { fetchImpl }) {
   return items.length ? items : null;
 }
 
-async function probeCodexCliModels(providerId, providerName, { codexHome, envExtras, catalogMeta, refresh }) {
+async function probeCodexCliModels(providerId, providerName, {
+  codexHome, envExtras, catalogMeta, refresh, configFile, requireCatalogCache,
+}) {
   const safeId = String(providerId || '').trim();
   if (!/^[A-Za-z0-9_-]+$/.test(safeId)) return null;
   const bin = findBinary(metadata);
   if (!bin) return null;
 
-  const extraEnv = { ...(envExtras || {}) };
-  if (codexHome) extraEnv.CODEX_HOME = codexHome;
-
-  const { stdout } = await execFileAsync(
-    bin,
-    ['-c', `model_provider=${safeId}`, 'debug', 'models'],
-    {
-      env: buildChildEnv(extraEnv),
+  let temporaryHome;
+  let rawList;
+  try {
+    if (configFile) {
+      const stateDir = path.join(ROOT_DIR, 'data');
+      await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+      temporaryHome = await fs.mkdtemp(path.join(stateDir, 'codex-models-'));
+      // debug models does not accept --profile. Load the provider's config in
+      // an isolated home so it gets its own upstream cache and authentication.
+      await fs.writeFile(path.join(temporaryHome, 'config.toml'), await fs.readFile(configFile), { mode: 0o600 });
+    }
+    const home = temporaryHome ?? codexHome;
+    const cache = path.join(home, 'models_cache.json');
+    const { stdout } = await execFileAsync(bin, ['-c', `model_provider=${safeId}`, 'debug', 'models'], {
+      env: { ...buildChildEnv(envExtras), CODEX_HOME: home },
       timeout: refresh ? 30_000 : 12_000,
       maxBuffer: MAX_MODELS_RESPONSE_BYTES,
+    });
+    const body = JSON.parse(stdout);
+    rawList = Array.isArray(body?.models) ? body.models : Array.isArray(body) ? body : null;
+    if (!rawList) return null;
+    if (requireCatalogCache) {
+      // Codex can return its bundled list on failure. An isolated provider
+      // must create a cache. The native account can reuse its catalog on 304.
+      const saved = await fs.readFile(cache, 'utf8').catch(() => '');
+      if (!saved) return null;
+      const cached = JSON.parse(saved).models;
+      if (!Array.isArray(cached) || cached.length !== rawList.length ||
+          cached.some((item, index) => item?.slug !== rawList[index]?.slug)) return null;
     }
-  );
-  const body = JSON.parse(stdout);
-  const rawList = Array.isArray(body?.models) ? body.models : Array.isArray(body) ? body : [];
-  if (!rawList.length) return null;
+  } finally {
+    if (temporaryHome) await fs.rm(temporaryHome, { recursive: true, force: true });
+  }
 
   const label = providerDisplayLabel(safeId, providerName);
   const catalogBySlug = catalogMeta?.get(safeId) || new Map();
   const items = [];
   for (let i = 0; i < rawList.length && items.length < MAX_MODELS_PER_PROVIDER; i++) {
     const raw = rawList[i];
-    if (!raw || typeof raw !== 'object') continue;
+    if (!raw || typeof raw !== 'object' || ['hide', 'hidden'].includes(raw.visibility)) continue;
     const slug = String(raw.slug || raw.id || '').trim();
     if (!slug) continue;
     const meta = catalogBySlug.get(slug);
@@ -491,7 +548,7 @@ async function probeCodexCliModels(providerId, providerName, { codexHome, envExt
       defaultReasoningEffort: String(raw.default_reasoning_level || '').trim(),
     });
   }
-  return items.length ? items : null;
+  return items;
 }
 
 async function readCodexClientVersion() {
@@ -511,6 +568,7 @@ export async function fetchCodexModels(options = {}) {
   const env = options.env || process.env;
   const refresh = Boolean(options.refresh);
   const useCli = options.useCli ?? !options.fetchImpl;
+  const cliOnly = useCli && refresh;
   const cliProbe = options.probeCliModels || probeCodexCliModels;
   const envExtras = options.envExtras ?? await loadCodexEnvExtras();
 
@@ -532,44 +590,85 @@ export async function fetchCodexModels(options = {}) {
       ]
     : rawProviders;
 
-  const [{ catalogLists, catalogMeta }, clientVersion] = await Promise.all([
+  const [{ catalogLists, catalogMeta }, profiles, clientVersion] = await Promise.all([
     readCodexCatalogs(codexHome),
-    useCli && configuredProviders.length
+    readCodexProfiles(codexHome),
+    useCli && !cliOnly && configuredProviders.length
       ? options.clientVersion ?? (options.probeCliModels ? '0.180.0' : readCodexClientVersion())
       : '',
   ]);
 
   const cliPromises = useCli
     ? [
-        cliProbe('openai', 'ChatGPT 订阅', { codexHome, envExtras, catalogMeta, refresh }),
+        cliProbe('openai', 'ChatGPT 订阅', {
+          codexHome, envExtras, catalogMeta, refresh, requireCatalogCache: cliOnly,
+        }),
         ...configuredProviders.map((provider) =>
-          cliProbe(provider.id, provider.name, { codexHome, envExtras, catalogMeta, refresh })
+          cliProbe(provider.id, provider.name, {
+            codexHome, envExtras, catalogMeta, refresh, requireCatalogCache: cliOnly,
+            configFile: cliOnly ? path.join(codexHome, 'config.toml') : undefined,
+          })
         ),
       ]
     : [];
 
-  const [cliSettled, httpSettled] = await Promise.all([
+  const [cliSettled, httpSettled, profileModels] = await Promise.all([
     Promise.allSettled(cliPromises),
     Promise.allSettled([
       useCli
         ? Promise.resolve(null)
         : probeNativeOpenAIModels(codexHome, { fetchImpl }),
-      ...configuredProviders.map((provider) =>
+      ...(cliOnly ? [] : configuredProviders.map((provider) =>
         probeProviderModels(provider, { envExtras, fetchImpl, catalogMeta, env })
-      ),
+      )),
     ]),
+    Promise.all(profiles.map(async ({ id, provider, catalog, file }) => {
+      if (!catalog) {
+        const models = await cliProbe(id, provider.name, {
+          codexHome, envExtras, catalogMeta, refresh, configFile: file, requireCatalogCache: true,
+        }).catch(() => null);
+        if (refresh && !Array.isArray(models)) {
+          throw new Error(`Codex 未能从 ${providerDisplayLabel(id, provider.name)} 刷新模型目录`);
+        }
+        return models ?? [];
+      }
+      const models = await readCatalogEntries(catalog).catch(() => []);
+      const label = providerDisplayLabel(id, provider.name);
+      return models.slice(0, MAX_MODELS_PER_PROVIDER)
+        .filter((item) => isCliToken(item?.slug) && !['hide', 'hidden'].includes(item.visibility))
+        .map((item) => ({
+          id: id + '/' + item.slug,
+          provider: id,
+          model: item.slug,
+          name: label + ' · ' + (item.display_name || item.slug),
+          backend: 'codex',
+          efforts: extractModelEfforts(item, null),
+          defaultReasoningEffort: item.default_reasoning_level || '',
+        }));
+    })),
   ]);
 
   let nativeModels = useCli
     ? (cliSettled[0]?.status === 'fulfilled' ? cliSettled[0].value : null)
     : (httpSettled[0]?.status === 'fulfilled' ? httpSettled[0].value : null);
 
-  if (useCli && !nativeModels?.length) {
+  if (useCli && !cliOnly && !nativeModels?.length) {
     nativeModels = await probeNativeOpenAIModels(codexHome, { fetchImpl }).catch(() => null);
   }
 
   const providerModels = new Array(configuredProviders.length).fill(null);
-  if (useCli) {
+  if (cliOnly) {
+    for (const [index, provider] of configuredProviders.entries()) {
+      const result = cliSettled[index + 1];
+      if (result?.status !== 'fulfilled' || !Array.isArray(result.value)) {
+        throw new Error(`Codex 未能从 ${providerDisplayLabel(provider.id, provider.name)} 刷新模型目录`);
+      }
+      providerModels[index] = result.value;
+    }
+    if (defaultProv === 'openai' && !Array.isArray(nativeModels)) {
+      throw new Error('Codex 未能从 ChatGPT 订阅刷新模型目录');
+    }
+  } else if (useCli) {
     await Promise.all(configuredProviders.map(async (provider, i) => {
       const cliList = cliSettled[i + 1]?.status === 'fulfilled' ? cliSettled[i + 1].value : null;
       const httpList = httpSettled[i + 1]?.status === 'fulfilled' ? httpSettled[i + 1].value : null;
@@ -609,7 +708,7 @@ export async function fetchCodexModels(options = {}) {
     const provider = configuredProviders[i];
     const resolved = providerModels[i];
     const local = catalogLists.get(provider.id) || [];
-    if (Array.isArray(resolved) && resolved.length) {
+    if (Array.isArray(resolved) && (cliOnly || resolved.length)) {
       appendItems(combined, resolved);
     } else if (local.length) {
       appendItems(combined, local);
@@ -619,6 +718,8 @@ export async function fetchCodexModels(options = {}) {
   if (defaultProv !== 'openai' && Array.isArray(nativeModels) && nativeModels.length) {
     appendItems(combined, nativeModels);
   }
+
+  for (const models of profileModels) appendItems(combined, models);
 
   const seen = new Set();
   const deduped = [];
@@ -994,8 +1095,9 @@ async function buildCommand({ session, model, effort, text, attachments = [], cw
   const codexFork = isFork(session);
   const envExtras = await loadCodexEnvExtras();
   const rawModel = model || session.model ? sanitizeCliToken(model || session.model, '') : '';
-  const safeEffort = sanitizeCliToken(effort || session.effort || 'high', 'high');
   const { provider, model: modelSlug } = splitCodexModel(rawModel);
+  const [profile] = provider ? await readCodexProfiles(CODEX_HOME, provider) : [];
+  const safeEffort = sanitizeCliToken(effort || session.effort || profile?.settings.model_reasoning_effort || 'high', 'high');
   const imageAtts = attachments.filter((a) => a.is_image);
   const otherAtts = attachments.filter((a) => !a.is_image);
   const fullPrompt = appendAttachmentNotes(text, otherAtts);
@@ -1008,7 +1110,10 @@ async function buildCommand({ session, model, effort, text, attachments = [], cw
     '--dangerously-bypass-approvals-and-sandbox',
   );
   if (!session.codexInheritRoute) cmdArgs.push('--effort', safeEffort);
-  if (provider) {
+  if (profile) {
+    cmdArgs.unshift('--profile', profile.id);
+    if (modelSlug) cmdArgs.push('-m', modelSlug);
+  } else if (provider) {
     cmdArgs.push('--web-search', codexWebSearchMode(provider), '-c', `model_provider=${provider}`);
     if (modelSlug) cmdArgs.push('-c', `model=${modelSlug}`, '-m', modelSlug);
   } else if (modelSlug) {
@@ -1134,6 +1239,7 @@ const runCodexAppServerTurn = createAppServerRunner({
   addCodexLastTokenUsage,
   finalizeCodexTurnUsage,
   loadCodexEnvExtras,
+  readProfileModelConfig,
   splitCodexModel,
   isFork,
 });

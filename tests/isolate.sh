@@ -4,7 +4,14 @@ cd "$(dirname "$0")/.."
 
 node_bin=$(realpath "$(command -v "${ONE_UI_TEST_NODE:-node}")")
 browser_mounts=()
-if [[ ${1:-} == node && ${2:-} == tests/browser.mjs ]]; then
+sdk_mounts=()
+if [[ -n ${ONE_UI_PI_TEST_MODULES_DIR:-} ]]; then
+  sdk_dir=$(realpath "$ONE_UI_PI_TEST_MODULES_DIR")
+  sdk_entry=/app/node_modules/@earendil-works/pi-coding-agent/dist/index.js
+  test -f "$sdk_dir/@earendil-works/pi-coding-agent/dist/index.js"
+  sdk_mounts+=(--ro-bind "$sdk_dir" /app/node_modules --setenv ONE_UI_PI_TEST_SDK_ENTRY "$sdk_entry")
+fi
+if [[ ${1:-} == node && ${2:-} == tests/*browser.mjs ]]; then
   playwright_dir=${PLAYWRIGHT_DRIVER_DIR:-"$PWD/node_modules/playwright"}
   browsers_dir=${PLAYWRIGHT_BROWSERS_PATH:-"${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"}
   if [[ ! -d "$playwright_dir" || ! -d "$browsers_dir" ]]; then
@@ -40,6 +47,7 @@ exec nice -n 10 bwrap \
   --dir /work \
   "${browser_mounts[@]}" \
   --dir /app \
+  "${sdk_mounts[@]}" \
   --ro-bind "$PWD/backend" /app/backend \
   --ro-bind "$PWD/frontend" /app/frontend \
   --ro-bind "$PWD/ingress" /app/ingress \

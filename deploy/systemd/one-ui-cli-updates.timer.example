@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for oneUI CLI updates daily
+
+[Timer]
+OnCalendar=daily
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

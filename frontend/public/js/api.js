@@ -24,6 +24,9 @@ export async function api(path, opt = {}) {
     const err = new Error(json.error || `请求失败 HTTP ${res.status}`);
     err.status = res.status;
     err.code = json?.code;
+    if (json?.details && typeof json.details === 'object') {
+      err.details = json.details;
+    }
     err.endpoint = path;
     if (res.status === 409 && json.codexSwitch) {
       err.codexSwitch = json.codexSwitch;

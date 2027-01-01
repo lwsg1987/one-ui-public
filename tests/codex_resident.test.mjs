@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { BACKENDS } from '../backend/lib/backends/index.mjs';
 test('resident set is fixed and independent of the former global mode',()=>{
-  assert.deepEqual(Object.keys(BACKENDS).filter(k=>BACKENDS[k].resident),['agy','codex','opencode']);
+  assert.deepEqual(Object.keys(BACKENDS).filter(k=>BACKENDS[k].resident),['agy','codex','pi','opencode']);
 });
 
 async function waitFor(read, predicate, message) {

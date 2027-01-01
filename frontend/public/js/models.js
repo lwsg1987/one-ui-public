@@ -204,7 +204,22 @@ export function applyModelsPayload(backend, r, { preserveSelection = false } = {
 
 export const MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 
-export async function loadModels(backend, { refresh = false, preserveSelection = false } = {}) {
+const manualModelLoads = new Map();
+
+export async function loadModels(backend, options = {}) {
+  const pending = manualModelLoads.get(backend);
+  if (pending) return pending;
+  const request = requestModels(backend, options);
+  if (!options.refresh) return request;
+  manualModelLoads.set(backend, request);
+  try {
+    return await request;
+  } finally {
+    manualModelLoads.delete(backend);
+  }
+}
+
+async function requestModels(backend, { refresh = false, preserveSelection = false } = {}) {
   const seqKey = `models:${backend}`;
   const seq = nextResourceSeq(seqKey);
   const url = refresh ? `/api/${backend}/models?refresh=1` : `/api/${backend}/models`;

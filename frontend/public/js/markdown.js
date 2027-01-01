@@ -1,4 +1,4 @@
-import { parseSandboxFile, TEXT_PREVIEW_EXTS } from './file_types.js';
+import { parseSandboxFile, riskyDownloadName, TEXT_PREVIEW_EXTS } from './file_types.js';
 import { ICON_FILE } from './icons.js';
 import {
   decorateEscapedRedactions,
@@ -13,6 +13,16 @@ export function fileUrl(filePath, download = false) {
     base += `&backend=${encodeURIComponent(state.backend)}&sid=${encodeURIComponent(state.current?.id || '')}`;
   }
   return download ? `${base}&download=1` : base;
+}
+
+export function fileDownloadTarget(filePath) {
+  const url = fileUrl(filePath, true);
+  return riskyDownloadName(filePath) ? { href: '#', riskUrl: url } : { href: url };
+}
+
+export function fileDownloadAttrs(filePath) {
+  const { href, riskUrl } = fileDownloadTarget(filePath);
+  return `href="${esc(href)}" download${riskUrl ? ` data-risk-download="${esc(riskUrl)}"` : ''}`;
 }
 
 function workspacePrefix() {
@@ -52,10 +62,10 @@ function renderMdImageTag(altEscaped, rawSrcEscaped) {
     return `![${altEscaped}](${rawSrcEscaped})`;
   }
   const viewHref = localPath ? esc(fileUrl(localPath, false)) : esc(rawSrc);
-  const dlHref = localPath ? esc(fileUrl(localPath, true)) : esc(rawSrc);
+  const downloadAttrs = localPath ? fileDownloadAttrs(localPath) : `href="${esc(rawSrc)}" download`;
   const fallbackName = localPath ? localPath.split('/').pop() : '图片';
   const caption = altEscaped || esc(fallbackName);
-  return `<span class="md-img-card"><a class="md-img-link" href="${viewHref}" target="_blank" rel="noopener noreferrer"><img src="${viewHref}" alt="${caption}" loading="lazy" referrerpolicy="no-referrer"></a><span class="md-img-bar"><span class="md-img-caption">${caption}</span><a class="md-img-dl" href="${dlHref}" download>下载原图</a></span></span>`;
+  return `<span class="md-img-card"><a class="md-img-link" href="${viewHref}" target="_blank" rel="noopener noreferrer"><img src="${viewHref}" alt="${caption}" loading="lazy" referrerpolicy="no-referrer"></a><span class="md-img-bar"><span class="md-img-caption">${caption}</span><a class="md-img-dl" ${downloadAttrs}>下载原图</a></span></span>`;
 }
 
 function isTextPreviewable(filePath) {
@@ -66,15 +76,15 @@ function isTextPreviewable(filePath) {
 
 export function renderLocalFileControl(localPath, labelHtml, sizeText = '') {
   const safePath = esc(localPath);
-  const dlHref = esc(fileUrl(localPath, true));
+  const downloadAttrs = fileDownloadAttrs(localPath);
   const sizePart = sizeText ? `<small>${esc(sizeText)}</small>` : '';
   const ext = labelHtml.match(/\.[a-z0-9]{1,10}$/i)?.[0] || '';
   const stem = ext ? labelHtml.slice(0, -ext.length) : labelHtml;
   const caption = `<span class="md-file-label">${stem}</span>${ext ? `<span class="md-file-ext">${ext}</span>` : ''}${sizePart}`;
   if (isTextPreviewable(localPath)) {
-    return `<span class="md-file-card" title="${safePath}"><span class="md-file-name" >${ICON_FILE}${caption}</span><button class="md-file-act preview-trigger" type="button" data-path="${safePath}">预览</button><a class="md-file-act dl" href="${dlHref}" download>下载</a></span>`;
+    return `<span class="md-file-card" title="${safePath}"><span class="md-file-name" >${ICON_FILE}${caption}</span><button class="md-file-act preview-trigger" type="button" data-path="${safePath}">预览</button><a class="md-file-act dl" ${downloadAttrs}>下载</a></span>`;
   }
-  return `<a class="md-file-chip" href="${dlHref}" download title="${safePath}">${ICON_FILE}${caption}</a>`;
+  return `<a class="md-file-chip" ${downloadAttrs} title="${safePath}">${ICON_FILE}${caption}</a>`;
 }
 
 /* Safe lightweight Markdown renderer (all text escaped first to prevent XSS) */
@@ -130,6 +140,20 @@ const OUTGOING_IMG_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i;
 const LIST_ITEM_RE = /^([ \t]*)(?:([-*+])|(\d{1,9})\.)[ \t]+(.*)$/;
 const TABLE_SEP_RE = /^\s*\|?[\s:-]+\|[\s|:-]*$/;
 const MAX_LIST_DEPTH = 32;
+const PROVIDER_REF_PREFIX = '<!-- Provider Ref · ';
+const PROVIDER_REF_OR_CODE_RE = /`[^`]+`|<!-- Provider Ref · (?:(?:[A-Z][a-z]{2,6}){7}|[a-z]{28}) -->/g;
+const PROVIDER_REF_TAIL_RE = /^<!-- Provider Ref · [A-Za-z]{0,49}(?: -{0,2})?$/;
+
+function stripProviderReferences(line, streamingTail) {
+  const visible = line.replace(PROVIDER_REF_OR_CODE_RE, match => match.startsWith('`') ? match : '');
+  if (!streamingTail) return visible;
+  const start = visible.lastIndexOf('<');
+  if (start < 0) return visible;
+  const tail = visible.slice(start);
+  return PROVIDER_REF_PREFIX.startsWith(tail) || PROVIDER_REF_TAIL_RE.test(tail)
+    ? visible.slice(0, start)
+    : visible;
+}
 
 function countIndent(str) {
   let width = 0;
@@ -176,7 +200,7 @@ function renderCodeBlockHtml(lang, code, isStreaming = false, redactionMap = nul
   return `<div class="${cls}"><div class="code-head"><span>${safeLang}</span><button class="copy-btn" type="button">复制</button></div><pre><code>${safeCode}</code></pre></div>`;
 }
 
-function extractFencedBlocks(text, isStreaming = false, redactionMap = null) {
+function extractFencedBlocks(text, isStreaming, redactionMap, hideProviderReferences) {
   const tokens = [];
   const plainLines = [];
   const rawLines = text.split('\n');
@@ -185,8 +209,9 @@ function extractFencedBlocks(text, isStreaming = false, redactionMap = null) {
   let start = 0;
 
   const pushPlain = (rawLine) => {
-    tokens.push({ type: 'line', text: rawLine, start });
-    plainLines.push(rawLine);
+    const line = hideProviderReferences ? stripProviderReferences(rawLine, isStreaming && offset > text.length) : rawLine;
+    tokens.push({ type: 'line', text: line, start });
+    plainLines.push(line);
   };
 
   const flushFence = (unclosed) => {
@@ -453,7 +478,10 @@ function renderOutgoingFilesTray(plainTextWithoutFences, seenLocalPaths) {
 }
 
 export function renderMarkdown(rawText, opts = {}) {
-  const { includeOutgoingTray = true, isStreaming = false, redactionMap = null, maskCredentials = false, createdAt = '' } = opts;
+  const {
+    includeOutgoingTray = true, isStreaming = false, redactionMap = null,
+    maskCredentials = false, createdAt = '', hideProviderReferences = false,
+  } = opts;
   const rawMap = redactionMap || state.currentRedactionMap || null;
   const activeRedactionMap = rawMap
     ? { __redactionCtx: true, map: rawMap, masked: !isStreaming && Boolean(maskCredentials), createdAt }
@@ -464,7 +492,7 @@ export function renderMarkdown(rawText, opts = {}) {
   const prefix = stream?.prefix;
   const seenLocalPaths = new Set(prefix?.paths);
   const tail = prefix ? text.slice(prefix.length) : text;
-  const { tokens, plainTextWithoutFences } = extractFencedBlocks(tail, isStreaming, activeRedactionMap);
+  const { tokens, plainTextWithoutFences } = extractFencedBlocks(tail, isStreaming, activeRedactionMap, hideProviderReferences);
 
   const html = [];
   let boundary;
@@ -582,13 +610,14 @@ export function renderMarkdown(rawText, opts = {}) {
   return html.join('');
 }
 
-export function renderStreamMarkdown(source, previous) {
+export function renderStreamMarkdown(source, previous, { hideProviderReferences = false } = {}) {
   const map = state.currentRedactionMap;
   const workspace = workspacePrefix();
   const normalized = source.replace(/\r\n?/g, '\n');
   const reuse = previous?.prefix && previous.map === map && previous.workspace === workspace &&
+    previous.hideProviderReferences === hideProviderReferences &&
     normalized.startsWith(previous.source.slice(0, previous.prefix.stableThrough));
   const stream = { prefix: reuse ? previous.prefix : null, frozen: '' };
-  const tail = renderMarkdown(normalized, { isStreaming: true, redactionMap: map, stream });
-  return { source: normalized, map, workspace, prefix: stream.prefix, frozen: stream.frozen, tail, reset: !reuse };
+  const tail = renderMarkdown(normalized, { isStreaming: true, redactionMap: map, stream, hideProviderReferences });
+  return { source: normalized, map, workspace, prefix: stream.prefix, frozen: stream.frozen, tail, reset: !reuse, hideProviderReferences };
 }

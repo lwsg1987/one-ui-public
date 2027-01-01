@@ -1,5 +1,6 @@
 import { markSessionRead, onReadStateChange, syncReadState } from './js/read-state.js';
 import { fetchSessionDetail } from './js/cache.js';
+import { showCliUpdates } from './js/cli-updates.js';
 import {
   send, handleSendTrigger, stopCurrent, reconnectCurrent,
   isSendModeMenuOpen, closeSendModeMenu, moveSendModeSelection,
@@ -37,6 +38,7 @@ import {
 import { loadSysinfo, startSysinfoPolling } from './js/sysinfo.js';
 import { refreshRunningTasks, openTasksModal, closeTasksModal } from './js/tasks.js';
 import { bindVaultEvents, closeVaultModal, scheduleComposerRedactionPreview } from './js/vault.js';
+import { initCollab } from './js/collab.js';
 
 import { bindLayers } from './js/layers.js';
 
@@ -51,6 +53,8 @@ bindSidebarActions({
 bindPreviewActions();
 bindRunDetails();
 bindVaultEvents();
+initCollab();
+void showCliUpdates();
 
 onReadStateChange(syncSessionItemStates);
 window.addEventListener('online', () => {

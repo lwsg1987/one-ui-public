@@ -168,7 +168,7 @@ const hhmm = (iso) => {
 };
 
 import { BACKEND_LIST } from '../js/config.js';
-const BACKEND_COLOR = { agy: '#8878e8', codex: '#4c88ec', hermes: '#df944c', pi: '#16a085', opencode: '#087f8c' };
+const BACKEND_COLOR = { agy: '#8878e8', codex: '#4c88ec', hermes: '#df944c', pi: '#d94862', opencode: '#16a085' };
 const BACKEND_SHORT = Object.fromEntries(BACKEND_LIST);
 
 function cardOneUI(d) {

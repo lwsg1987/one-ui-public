@@ -303,6 +303,10 @@ async function parseCodexTokens(filePath) {
     const payload = item.payload || {};
 
     if (item.type === 'session_meta') {
+      if (payload.originator === 'codex-telegram-bot') {
+        setLruCache(codexFileCache, filePath, { mtimeMs: st.mtimeMs, size: st.size, records: [] }, FILE_CACHE_MAX);
+        return [];
+      }
       if (payload.id) sessionId = String(payload.id);
       if (payload.model) defaultModel = String(payload.model);
       continue;
@@ -479,6 +483,7 @@ async function collectStoredRecords(backend, cutoffMs) {
         title: cleanShortTitle(session.title, BACKENDS[backend].label + ' 会话'),
         model: message.model || backend + '-unknown',
         ts, calls, freshInput, cacheRead, cacheWrite, outputTokens,
+        reportedCostUsd: Number.isFinite(usage.cost_usd) && usage.cost_usd >= 0 ? usage.cost_usd : null,
         callsUnknown: usage.modelCalls == null, tokensUnknown: usage.usageKnown === false,
       });
     }
@@ -572,8 +577,11 @@ async function computeTokenStats(safeRange, safeBackend, timeZone) {
     const write = r.cacheWrite || 0;
     const total = r.freshInput + r.cacheRead + write + r.outputTokens;
     const pricing = resolveOfficialPricing(r.model);
-    const { costUsd, cacheSavedUsd } = calcCost(r.freshInput + write, r.cacheRead, r.outputTokens, pricing);
-    if (!pricing.matched) {
+    const computed = calcCost(r.freshInput + write, r.cacheRead, r.outputTokens, pricing);
+    const hasReportedCost = r.reportedCostUsd !== null && r.reportedCostUsd !== undefined;
+    const costUsd = hasReportedCost ? r.reportedCostUsd : computed.costUsd;
+    const cacheSavedUsd = computed.cacheSavedUsd;
+    if (!pricing.matched && !hasReportedCost) {
       pricingMatched = false;
       unmatchedModels.add(r.model);
     }
@@ -595,7 +603,7 @@ async function computeTokenStats(safeRange, safeBackend, timeZone) {
       b.outputTokens += r.outputTokens;
       b.costUsd += costUsd;
       b.cacheSavedUsd += cacheSavedUsd;
-      b.pricingMatched = b.pricingMatched && pricing.matched;
+      b.pricingMatched = b.pricingMatched && (pricing.matched || hasReportedCost);
       b.calls += r.calls;
       if (r.sessionId) b.sessions.add(r.sessionId);
     }

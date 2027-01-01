@@ -9,9 +9,9 @@ export const VALID_BACKENDS = new Set(BACKEND_LIST.map(([id]) => id));
 
 export const DEFAULT_THEME = 'agy-pink';
 export const THEME_OPTIONS = [
-  ['agy-pink', 'AGY 樱粉', '浅色卡片与樱粉气泡', '#ffffff'],
-  ['agy-blue', 'AGY 晴蓝', '浅色卡片搭配晴空蓝', '#ffffff'],
-  ['agy-green', 'AGY 清绿', '浅色卡片搭配森系绿', '#ffffff'],
+  ['agy-pink', 'AGY 樱粉', '浅色卡片搭配樱粉气泡', '#ffffff'],
+  ['agy-blue', 'AGY 晴蓝', '浅色卡片搭配晴空蓝气泡', '#ffffff'],
+  ['agy-green', 'AGY 清绿', '浅色卡片搭配森系绿气泡', '#ffffff'],
   ['mint', '青绿工作台', '清爽、柔和，原版默认方案', '#f1f8f5'],
   ['ocean', '海洋蓝', '冷静、清晰，适合长时间使用', '#eef6fb'],
   ['lavender', '薰衣草紫', '柔和、轻盈，增加一点层次感', '#f5f0fc'],

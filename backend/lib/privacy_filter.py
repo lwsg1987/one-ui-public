@@ -11,7 +11,7 @@ from tokenizers import Tokenizer
 WINDOW = 256
 OVERLAP = 48
 MAX_WINDOWS = 12
-SCAN_SECONDS = 2.8
+SCAN_SECONDS = 60.0
 
 
 def transitions(labels):
@@ -101,6 +101,8 @@ class PrivacyFilter:
 
 def main():
     model = PrivacyFilter(Path(sys.argv[1]))
+    if sys.argv[2:] == ['--ready']:
+        print('{"ready":true}', flush=True)
     for line in sys.stdin:
         try:
             request = json.loads(line)

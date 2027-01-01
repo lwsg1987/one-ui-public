@@ -8,7 +8,7 @@ export const BACKENDS = Object.freeze({
   agy:{ id:'agy', label:'AGY', resident:true },
   codex:{ id:'codex', label:'Codex', resident:true },
   hermes:{ id:'hermes', label:'Hermes' },
-  pi:{ id:'pi', label:'Pi' },
+  pi:{ id:'pi', label:'Pi', resident:true },
   opencode:{ id:'opencode', label:'OpenCode', resident:true, transport:'http' },
 });
 function metadata(agent) {
@@ -67,7 +67,8 @@ export function exchange(agent, message, timeout=45000) {
   });
 }
 export async function rpc(agent,method,data={}) {
-  const reply = await exchange(agent,{ action:'rpc', method, data },method === 'health' ? 6000 : 45000);
+  const timeout = method === 'health' ? 6000 : method === 'compact' ? 130_000 : 45000;
+  const reply = await exchange(agent,{ action:'rpc', method, data },timeout);
   let result;
   try { result = JSON.parse(reply); } catch {}
   if (!result?.ok) throw new RunnerError(result?.status || 503, result?.code || 'ADAPTER_ERROR',

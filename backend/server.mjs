@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import {
+  BACKENDS,
   HttpError,
   MAX_UPLOAD_BYTES,
   ONE_UI_UPLOAD_DIR,
@@ -22,6 +23,7 @@ import {
   updateSession,
   deleteSession,
   discardEmptySession,
+  sendMessage,
   uploadFile,
   cleanupOldUploads,
   handoffConversation,
@@ -34,8 +36,15 @@ import {
   getAutoArchiveConfig,
   updateAutoArchiveConfig,
 } from './lib/adapters.mjs';
+import { CollabStoreError, createCollabStore, isValidCollabTaskId } from './lib/collab_store.mjs';
+import { createCollabOrchestrator } from './lib/collab_orchestrator.mjs';
 import { INLINE_PREVIEW_EXTS, TEXT_PREVIEW_EXTS, parseSandboxFile } from './lib/file_types.mjs';
-import { WORKSPACE_DIR } from './lib/runners.mjs';
+import {
+  WORKSPACE_DIR,
+  isSessionRunning,
+  markUiActivity,
+  refreshDueGatewayUsage,
+} from './lib/runners.mjs';
 import { rebuildRunSnapshot } from './lib/run_store.mjs';
 import {
   RUN_MODE,
@@ -61,13 +70,15 @@ import { isSensitiveFile } from './lib/file_policy.mjs';
 import { createReadStore, validReadPatch } from './lib/read_state.mjs';
 import { createMessageQueue } from './lib/message_queue.mjs';
 import { APP_VERSION } from './lib/version.mjs';
+import { getCliUpdates } from './lib/cli_updates.mjs';
 import { checkLedgerFx, getHostStatus, requestLedger, stopHostStatus } from './lib/host_tools.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.ONE_UI_PORT || 18216);
 const HOST = process.env.ONE_UI_HOST || '127.0.0.1';
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
-const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 1024 ** 3;
+const MAX_INLINE_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 512 * 1024;
 const SANDBOX_DIR = path.resolve(process.env.ONE_UI_SANDBOX_DIR || '/mnt/data');
 
@@ -274,6 +285,86 @@ function streamSessionSse(backendName, sid, req, res) {
   }, 15_000);
 }
 
+async function streamCollabSse(taskId, req, res) {
+  if (!isValidCollabTaskId(taskId)) {
+    throw new HttpError(400, '非法的协作任务 ID');
+  }
+  if (!await collabOrchestrator.hasTask(taskId)) {
+    throw new HttpError(404, '协作任务不存在');
+  }
+
+  req.setTimeout?.(0);
+  res.setTimeout?.(0);
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-store',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+
+  let closed = false;
+  let unsubscribe = null;
+  let heartbeat = null;
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    activeSseCleanups.delete(cleanup);
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+    if (unsubscribe) {
+      const fn = unsubscribe;
+      unsubscribe = null;
+      try { fn(); } catch {}
+    }
+    if (!res.writableEnded && !res.destroyed) res.end();
+  };
+
+  activeSseCleanups.add(cleanup);
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+
+  try {
+    const unsub = collabOrchestrator.subscribeTaskEvents(taskId, (ev) => {
+      if (closed) return;
+      if (!writeSse(res, ev)) {
+        cleanup();
+        return;
+      }
+      if (ev.type === 'task_done' || ev.type === 'error' || (ev.type === 'snapshot' && ev.done)) {
+        cleanup();
+      }
+    });
+    if (closed) {
+      try { unsub?.(); } catch {}
+      return;
+    }
+    unsubscribe = unsub;
+  } catch (err) {
+    const safeMsg = err instanceof CollabStoreError || err instanceof HttpError
+      ? err.message
+      : '订阅协作事件失败，请稍后重试';
+    writeSse(res, { type: 'error', message: safeMsg });
+    cleanup();
+    return;
+  }
+
+  heartbeat = setInterval(() => {
+    if (closed || res.writableEnded || res.destroyed) {
+      cleanup();
+      return;
+    }
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      cleanup();
+    }
+  }, 15_000);
+}
+
 function mentionsSandboxFile(text, source, image) {
   if (!text?.includes(source)) return false;
   // A Markdown example (including an unfinished streaming fence) grants no file access.
@@ -302,7 +393,7 @@ async function sessionReferencesFile(backend, sid, source, image) {
   const mentions = text => mentionsSandboxFile(text, source, image);
   const detail = await getSessionDetail(backend, sid, { prefetch: true });
   if (detail.messages.some(message => message.role === 'assistant' && (mentions(message.content) ||
-    (backend === 'opencode' && message.attachments?.some(a => a.path === source))))) return true;
+    message.attachments?.some(a => a.path === source)))) return true;
   const run = getDetachedActiveRun(backend, sid);
   return run && mentions((await rebuildRunSnapshot(run.runId, run.state))?.snapshot.text);
 }
@@ -318,10 +409,10 @@ async function serveSandboxFile(method, params, res) {
   const source = params.get('path');
   const backend = params.get('backend');
   const sid = params.get('sid');
-  const denied = new HttpError(403, '仅允许访问本会话中助手链接的受支持文件');
+  const denied = new HttpError(403, '仅允许访问本会话中助手交付的文件');
   const file = parseSandboxFile(source);
   const preview = params.get('preview') === '1';
-  if (!backend || !sid || !file || (preview && !file.text) || isSensitiveFile(file.relative)) throw denied;
+  if (!backend || !sid || !file || (preview && !file.text)) throw denied;
   if (!await sessionReferencesFile(backend, sid, source, file.image)) throw denied;
 
   const filePath = path.join(SANDBOX_DIR, file.relative);
@@ -333,14 +424,15 @@ async function serveSandboxFile(method, params, res) {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.nlink !== 1) throw denied;
     if (process.platform === 'linux' && await fs.readlink(`/proc/self/fd/${handle.fd}`) !== filePath) throw denied;
-    if (stat.size > MAX_DOWNLOAD_BYTES) throw new HttpError(413, '文件超过 50MB 下载上限');
+    if (stat.size > MAX_DOWNLOAD_BYTES) throw new HttpError(413, '文件超过 1 GiB 下载上限');
     if (preview) return await sendTextPreview(res, source, filePath, stat, handle);
-    if (file.image) {
+    const forceDownload = !file.image || params.get('download') === '1';
+    if (!forceDownload) {
       const header = Buffer.alloc(12);
       await handle.read(header, 0, header.length, 0);
       if (!matchesImageHeader(file.ext, header)) throw new HttpError(415, '图片格式不匹配');
     }
-    return await sendFile(method, res, filePath, stat, !file.image || params.get('download') === '1', handle);
+    return await sendFile(method, res, filePath, stat, forceDownload, handle);
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(404, '文件不存在');
@@ -365,7 +457,7 @@ async function serveWorkspaceOrUploadFile(method, rawPath, forceDownload, isPrev
 
   if (!stat.isFile()) throw new HttpError(404, '文件不存在');
   if (!isPreview && stat.size > MAX_DOWNLOAD_BYTES) {
-    throw new HttpError(413, '文件超过 50MB 下载上限');
+    throw new HttpError(413, '文件超过 1 GiB 下载上限');
   }
 
   let inUploadDir = false;
@@ -430,25 +522,29 @@ async function sendFile(method, res, realTarget, stat, forceDownload, handle = n
   const fileName = path.basename(realTarget);
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
   const inlineOk = !forceDownload && INLINE_PREVIEW_EXTS.has(ext);
+  if (inlineOk && stat.size > MAX_INLINE_IMAGE_BYTES) {
+    throw new HttpError(413, '图片超过 50 MiB 在线显示上限，请直接下载');
+  }
   const disposition = inlineOk
     ? `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`
     : `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 
   res.writeHead(200, {
     ...SECURITY_HEADERS,
-    'Content-Type': handle && !INLINE_PREVIEW_EXTS.has(ext) ? 'application/octet-stream' : mime,
+    'Content-Type': handle && !inlineOk ? 'application/octet-stream' : mime,
     'Content-Length': String(stat.size),
     'Content-Disposition': disposition,
     'Cache-Control': handle ? 'private, no-store' : 'private, no-store',
   });
 
-  if (method === 'HEAD') {
+  if (method === 'HEAD' || stat.size === 0) {
     res.end();
     return;
   }
 
+  const range = { start: 0, end: stat.size - 1 };
   try {
-    await pipeline(handle ? handle.createReadStream({ start: 0 }) : fssync.createReadStream(realTarget), res);
+    await pipeline(handle ? handle.createReadStream(range) : fssync.createReadStream(realTarget, range), res);
   } catch {
     if (!res.destroyed) res.destroy();
   }
@@ -480,6 +576,14 @@ async function handleRequest(req, res) {
 
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, await getHealth());
+    }
+
+    if (pathname.startsWith('/api/')) {
+      markUiActivity();
+    }
+
+    if (req.method === 'GET' && pathname === '/api/cli-updates') {
+      return sendJson(res, 200, { updates: await getCliUpdates() });
     }
 
     if (req.method === 'GET' && pathname === '/api/tasks') {
@@ -595,6 +699,179 @@ async function handleRequest(req, res) {
     if (req.method === 'POST' && pathname === '/api/handoff') {
       checkWriteCsrf(req);
       return sendJson(res, 201, await handoffConversation(await readJsonBody(req)));
+    }
+
+    if (pathname === '/api/collab' || pathname.startsWith('/api/collab/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') checkWriteCsrf(req);
+
+      if (pathname === '/api/collab/config') {
+        if (req.method === 'GET') return sendJson(res, 200, await collabOrchestrator.getConfigPayload());
+        if (req.method === 'PUT') return sendJson(res, 200, await collabOrchestrator.saveConfigPayload(await readJsonBody(req)));
+        return sendJson(res, 405, { error: 'Method Not Allowed' });
+      }
+      if (pathname === '/api/collab/active') {
+        if (req.method === 'GET') return sendJson(res, 200, await collabOrchestrator.getActiveStatus());
+        if (req.method === 'DELETE') return sendJson(res, 200, collabOrchestrator.dismissRecent(searchParams.get('taskId') || ''));
+        return sendJson(res, 405, { error: 'Method Not Allowed' });
+      }
+      if (pathname === '/api/collab/tasks') {
+        if (req.method === 'GET') {
+          const limit = Number(searchParams.get('limit') || 40);
+          return sendJson(res, 200, { ok: true, tasks: await collabOrchestrator.listTasks(limit) });
+        }
+        if (req.method === 'POST') {
+          return sendJson(res, 202, await collabOrchestrator.startTask(await readJsonBody(req)));
+        }
+        return sendJson(res, 405, { error: 'Method Not Allowed' });
+      }
+
+      const delivMatch = pathname.match(/^\/api\/collab\/tasks\/([^/]+)\/deliverables\/([^/]+)(?:\/(export))?$/);
+      if (delivMatch) {
+        let taskId;
+        let fileId;
+        try {
+          taskId = decodeURIComponent(delivMatch[1]);
+          fileId = decodeURIComponent(delivMatch[2]);
+        } catch {
+          throw new HttpError(400, '非法的产物路径编码');
+        }
+        const delivSub = delivMatch[3] || '';
+        if (delivSub === 'export') {
+          if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method Not Allowed' });
+          const body = await readJsonBody(req);
+          if (Object.hasOwn(body || {}, 'overwrite') && body.overwrite !== undefined && typeof body.overwrite !== 'boolean') {
+            throw new HttpError(400, 'overwrite 必须为布尔值');
+          }
+          return sendJson(res, 200, await collabOrchestrator.exportDeliverable(taskId, fileId, {
+            filename: typeof body?.filename === 'string' && body.filename.trim() ? body.filename.trim() : '',
+            targetDir: typeof body?.targetDir === 'string' && body.targetDir.trim() ? body.targetDir.trim() : '',
+            overwrite: body?.overwrite === true,
+          }));
+        }
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          const opened = await collabOrchestrator.openDeliverable(taskId, fileId);
+          try {
+            const isPreview = searchParams.get('preview') === '1';
+            if (isPreview) {
+              if (!TEXT_PREVIEW_EXTS.has(opened.deliverable.ext)) {
+                throw new HttpError(415, `暂不支持在线文本预览该格式（${opened.deliverable.ext || '未知'}），请直接下载`);
+              }
+              return await sendTextPreview(
+                res,
+                opened.deliverable.sandboxUri || opened.deliverable.name,
+                opened.filePath,
+                opened.stat,
+                opened.handle
+              );
+            }
+            const forceDownload = !opened.deliverable.isImage || searchParams.get('download') === '1';
+            if (!forceDownload) {
+              const header = Buffer.alloc(12);
+              await opened.handle.read(header, 0, header.length, 0);
+              if (!matchesImageHeader(opened.deliverable.ext, header)) {
+                throw new HttpError(415, '图片格式不匹配');
+              }
+            }
+            return await sendFile(req.method, res, opened.filePath, opened.stat, forceDownload, opened.handle);
+          } finally {
+            await opened.handle?.close().catch(() => {});
+          }
+        }
+        return sendJson(res, 405, { error: 'Method Not Allowed' });
+      }
+
+      const collabMatch = pathname.match(/^\/api\/collab\/tasks\/([^/]+)(?:\/(events|stop|answer|retry-round|accept-final|export|download))?$/);
+      if (collabMatch) {
+        let taskId;
+        try {
+          taskId = decodeURIComponent(collabMatch[1]);
+        } catch {
+          throw new HttpError(400, '非法的协作任务 ID 编码');
+        }
+        const sub = collabMatch[2] || '';
+        if (!sub && req.method === 'GET') {
+          const detail = await collabOrchestrator.getTaskDetail(taskId);
+          if (!detail) throw new HttpError(404, '协作任务不存在');
+          return sendJson(res, 200, { ok: true, task: detail });
+        }
+        if (sub === 'events' && req.method === 'GET') {
+          return await streamCollabSse(taskId, req, res);
+        }
+        if (sub === 'stop' && req.method === 'POST') {
+          return sendJson(res, 200, await collabOrchestrator.stopTask(taskId));
+        }
+        if (sub === 'answer' && req.method === 'POST') {
+          return sendJson(res, 200, await collabOrchestrator.submitUserAnswer(taskId, await readJsonBody(req)));
+        }
+        if (sub === 'retry-round' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          if (body && typeof body === 'object' && (body.roundIndex !== undefined || body.stepIndex !== undefined)) {
+            throw new HttpError(400, 'V2 流水线按当前断点自动续跑，不再接受指定轮次/步骤索引参数');
+          }
+          return sendJson(res, 202, await collabOrchestrator.retryRound(taskId));
+        }
+        const parseStrictBodyStepIndex = (body) => {
+          if (!body || typeof body !== 'object') return null;
+          const hasStep = Object.hasOwn(body, 'stepIndex') && body.stepIndex !== undefined && body.stepIndex !== null;
+          const hasRound = Object.hasOwn(body, 'roundIndex') && body.roundIndex !== undefined && body.roundIndex !== null;
+          if (hasStep && (!Number.isSafeInteger(body.stepIndex) || body.stepIndex < 0)) {
+            throw new HttpError(400, 'stepIndex 必须为非负整数');
+          }
+          if (hasRound && (!Number.isSafeInteger(body.roundIndex) || body.roundIndex < 0)) {
+            throw new HttpError(400, 'roundIndex 必须为非负整数');
+          }
+          if (hasStep && hasRound && body.stepIndex !== body.roundIndex) {
+            throw new HttpError(400, 'stepIndex 与 roundIndex 参数冲突');
+          }
+          return hasStep ? body.stepIndex : (hasRound ? body.roundIndex : null);
+        };
+        if (sub === 'accept-final' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const stepIndex = parseStrictBodyStepIndex(body);
+          return sendJson(res, 200, await collabOrchestrator.acceptLatestAsFinal(taskId, { stepIndex }));
+        }
+        if (sub === 'export' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          if (Object.hasOwn(body || {}, 'overwrite') && body.overwrite !== undefined && typeof body.overwrite !== 'boolean') {
+            throw new HttpError(400, 'overwrite 必须为布尔值');
+          }
+          const stepIndex = parseStrictBodyStepIndex(body);
+          return sendJson(res, 200, await collabOrchestrator.exportTask(taskId, {
+            filename: typeof body?.filename === 'string' && body.filename.trim() ? body.filename.trim() : '项目方案.md',
+            overwrite: body?.overwrite === true,
+            stepIndex,
+          }));
+        }
+        if (sub === 'download' && req.method === 'GET') {
+          const rawStep = searchParams.get('step');
+          const rawRound = searchParams.get('round');
+          const parseQueryIdx = (v, name) => {
+            if (v === null || v === '') return null;
+            if (!/^\d+$/.test(v)) throw new HttpError(400, `${name} 参数必须为非负整数`);
+            const n = Number(v);
+            if (!Number.isSafeInteger(n)) throw new HttpError(400, `${name} 参数超出范围`);
+            return n;
+          };
+          const sIdx = parseQueryIdx(rawStep, 'step');
+          const rIdx = parseQueryIdx(rawRound, 'round');
+          if (sIdx !== null && rIdx !== null && sIdx !== rIdx) {
+            throw new HttpError(400, 'step 与 round 参数冲突');
+          }
+          const stepIndex = sIdx !== null ? sIdx : rIdx;
+          const { filename, content } = await collabOrchestrator.readDownloadMarkdown(taskId, { stepIndex });
+          const encoded = encodeURIComponent(filename);
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Content-Disposition': `attachment; filename="plan.md"; filename*=UTF-8''${encoded}`,
+            'Cache-Control': 'no-store',
+          });
+          res.end(content);
+          return;
+        }
+        return sendJson(res, 405, { error: 'Method Not Allowed' });
+      }
+      return sendJson(res, 404, { error: 'Not Found' });
     }
 
     if (pathname === '/api/settings/redaction-review') {
@@ -842,7 +1119,7 @@ async function handleRequest(req, res) {
 
     return sendJson(res, 404, { error: 'Not Found' });
   } catch (err) {
-    const isHttpErr = err instanceof HttpError || err instanceof VaultError || err instanceof ModelError;
+    const isHttpErr = err instanceof HttpError || err instanceof VaultError || err instanceof ModelError || err instanceof CollabStoreError;
     const status = isHttpErr ? err.status : 500;
     const rawMessage = err?.message || 'oneUI middleware error';
     if (status >= 500) {
@@ -851,8 +1128,9 @@ async function handleRequest(req, res) {
     const publicMessage = status >= 500 && !isHttpErr ? '服务器内部错误，请查看服务端日志' : rawMessage;
     return sendJson(res, status, {
       error: publicMessage,
-      code: err instanceof HttpError ? err.details?.code : undefined,
+      code: (err instanceof HttpError || err instanceof CollabStoreError) ? err.details?.code : undefined,
       codexSwitch: err instanceof HttpError ? err.details?.codexSwitch : undefined,
+      ...(err instanceof CollabStoreError && err.details ? { details: err.details } : {}),
     });
   }
 }
@@ -873,6 +1151,7 @@ const shutdown = (signal, exitCode = 0) => {
   if (shutdownPromise) return shutdownPromise;
   shuttingDown = true;
   const queueShutdown = messageQueue?.shutdown();
+  const collabShutdown = collabOrchestrator?.shutdown();
   console.log(`[one-ui] received ${signal}, shutting down...`);
   stopTitleGenerator();
   stopPrivacyFilter();
@@ -902,6 +1181,7 @@ const shutdown = (signal, exitCode = 0) => {
   shutdownPromise = Promise.allSettled([
     closeServer,
     queueShutdown,
+    collabShutdown,
     runShutdown,
   ]).finally(() => {
     clearTimeout(hardTimer);
@@ -960,9 +1240,34 @@ function refreshConfiguredLedgerFx() {
 setTimeout(refreshConfiguredLedgerFx, 30_000).unref();
 setInterval(refreshConfiguredLedgerFx, 15 * 60 * 1000).unref();
 
+const runGatewayQuotaRefresh = () => {
+  if (!shuttingDown) void refreshDueGatewayUsage().catch(() => {});
+};
+setTimeout(runGatewayQuotaRefresh, 15_000).unref();
+setInterval(runGatewayQuotaRefresh, 5 * 60 * 1000).unref();
+
 
 let messageQueue;
+const collabStore = createCollabStore({
+  workspaceDir: WORKSPACE_DIR,
+  validBackends: new Set(Object.keys(BACKENDS)),
+  sandboxRoot: SANDBOX_DIR,
+});
+const collabOrchestrator = createCollabOrchestrator({
+  store: collabStore,
+  adapters: {
+    BACKENDS,
+    createSession,
+    sendMessage,
+    stopSession,
+    respondToQuestion,
+    getSessionDetail,
+    subscribeSessionEvents,
+    isSessionRunning,
+  },
+});
 await initRunRegistry();
+await collabOrchestrator.init();
 messageQueue = createMessageQueue();
 
 server.listen(PORT, HOST, () => {

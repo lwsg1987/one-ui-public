@@ -7,10 +7,12 @@
   <script type="module" src="/theme-init.js?v=ui-final-20261228"></script>
   <title>oneUI · 智能体工作台</title>
   <link rel="icon" href="/favicon.svg?v=audit-fix-20261224">
-  <link rel="stylesheet" href="/style.css?v=composer-model-label-20261228">
-  <link rel="stylesheet" href="/studio.css?v=composer-model-label-20261228">
+  <link rel="stylesheet" href="/style.css?v=gateway-quota-20270101">
+  <link rel="stylesheet" href="/studio.css?v=gateway-quota-20270101">
+  <link rel="stylesheet" href="/collab.css?v=collab-v2-deliver-20261231">
   <link rel="modulepreload" href="/js/api.js">
   <link rel="modulepreload" href="/js/cache.js">
+  <link rel="modulepreload" href="/js/collab.js">
   <link rel="modulepreload" href="/js/composer.js">
   <link rel="modulepreload" href="/js/composer_helpers.js">
   <link rel="modulepreload" href="/js/config.js">
@@ -506,6 +508,11 @@
           <div class="archive-limit-setting timezone-setting">
             <label for="modelBaseUrl">模型端点</label>
             <input id="modelBaseUrl" class="timezone-custom-input" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" disabled>
+            <label for="modelProtocol">接口格式</label>
+            <select id="modelProtocol" class="timezone-select" disabled>
+              <option value="chat">Chat Completions</option>
+              <option value="responses">Responses</option>
+            </select>
             <label for="modelApiKey">API Key</label>
             <div class="model-controls">
               <input id="modelApiKey" class="timezone-custom-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入 API Key" disabled>
@@ -518,7 +525,7 @@
             </div>
             <div class="archive-limit-copy">
               <b id="modelAccessStatus" role="status" aria-live="polite"></b>
-              <small>支持公网 HTTPS 的 OpenAI 兼容接口。保存会测试一次对话，可能计费。配置变更会重启 Hindsight，记忆服务将短暂中断。</small>
+              <small>公网端点须使用 HTTPS；本地端点可使用服务端允许的 HTTP 地址。请选择服务商支持的接口格式。保存会测试选定接口，可能计费。配置变更会重启 Hindsight，记忆服务将短暂中断。</small>
               <small>会话片段和相关记忆将发送到该端点。普通召回仍在本地检索，智能体对话模型保持不变。</small>
             </div>
           </div>
@@ -639,7 +646,7 @@
     <div id="workspaceToolBody"></div>
   </dialog>
   <div id="toastWrap" class="toast-wrap" aria-live="assertive"></div>
-  <script type="module" src="/app.js?v=ui-final-20261228"></script>
-  <script type="module" src="/studio.js?v=ui-final-20261228"></script>
+  <script type="module" src="/app.js?v=pi-fixes-20270101"></script>
+  <script type="module" src="/studio.js?v=pi-icon-20261231"></script>
 </body>
 </html>

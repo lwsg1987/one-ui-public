@@ -5,7 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 if (process.cwd()!=='/app'||process.env.HOME!=='/home/test') throw new Error('run via isolate');
-const agents=['codex','agy','opencode','pi','hermes'];
+const residentAgents=['codex','agy','opencode','pi'];
+const agents=[...residentAgents,'hermes'];
+const runningCount=agents.length*3;
+const firstBatchCount=agents.length*4;
 const models=['mock/demo-model-plus','demo-carbon','mock/test','fixture/plain','default'];
 const efforts=['high','low','default','off','default'];
 const fixture=a=>'/app/tests/fixtures/'+a+'.mjs';
@@ -65,10 +68,10 @@ async function send(x,text){
   return api(x.key+'/messages',{...x.settings,text,clientMessageId:randomUUID()});
 }
 try{
-  for(const a of ['frontend','backend','ingress',...agents.slice(0,3)])start(a);
+  for(const a of ['frontend','backend','ingress',...residentAgents])start(a);
   await ready();
   await until(()=>fs.existsSync(run+'/http.token'),'bridge');
-  for(const a of agents.slice(0,3))execFileSync(process.execPath,['deploy/ready.mjs',a],{env,timeout:12000});
+  for(const a of residentAgents)execFileSync(process.execPath,['deploy/ready.mjs',a],{env,timeout:12000});
   const health=await api('health');
   console.log('health',health.backends.map(x=>[x.id,x.ok,x.error]));
   assert.ok(health.backends.every(x=>x.ok));
@@ -83,7 +86,7 @@ try{
     assert.equal(results.filter(x=>x.queued).length,1);
     chats.push(...list);
   }
-  await until(()=>runs().length===15&&runs().every(x=>x.status==='running'&&x.lastSeq>0),'15 active');
+  await until(()=>runs().length===runningCount&&runs().every(x=>x.status==='running'&&x.lastSeq>0),'active jobs');
   const before=runs().map(x=>x.workerPid);
   for(const a of agents){
     const jobs=runs().filter(row=>row.backend===a);
@@ -100,7 +103,7 @@ try{
     if (a==='frontend') {
       assert.equal((await fetch(base)).status,502);
       assert.deepEqual(await api('preferences'),changes);
-      assert.equal((await api('tasks')).tasks.length,15);
+      assert.equal((await api('tasks')).tasks.length,runningCount);
       assert.equal((await fetch('http://127.0.0.1:18216/')).status,404);
     } else {
       assert.equal((await fetch(base)).status,200);
@@ -111,22 +114,22 @@ try{
     await until(async()=> (await fetch(base)).ok, 'static page');
     assert.deepEqual(await api('preferences'),changes);
     assert.deepEqual(runs().map(x=>x.workerPid),before);
-    assert.equal(runs().filter(x=>x.status==='running').length,15);
+    assert.equal(runs().filter(x=>x.status==='running').length,runningCount);
     console.log(a,'restart ok');
   }
   fs.writeFileSync('/tmp/release','ok');
-  await until(()=>runs().length===20 && runs().every(s=>s.status==='done'),'all completed',20000);
+  await until(()=>runs().length===firstBatchCount && runs().every(s=>s.status==='done'),'all completed',20000);
   for (const x of chats) {
     const {messages}=await api(x.key);
     assert.deepEqual(messages.map(m=>m.role),['user','assistant']);
     assert.equal((await api(x.key+'/queue')).items.length,0);
   }
-  console.log('20 tasks delivered exactly once');
+  console.log(`${firstBatchCount} tasks delivered exactly once`);
   fs.unlinkSync('/tmp/release');
   const siblings=await Promise.all(agents.map(a=>create(a)));
   await Promise.all(siblings.map(x=>send(x,'hold')));
-  await until(()=>runs().filter(x=>x.status==='running'&&x.lastSeq>0).length===5,'five siblings');
-  for(const a of agents.slice(0,3)) {
+  await until(()=>runs().filter(x=>x.status==='running'&&x.lastSeq>0).length===agents.length,'active siblings');
+  for(const a of residentAgents) {
     const peers=runs().filter(x=>x.backend!==a && x.status==='running');
     await stop(a);
     start(a);
@@ -135,9 +138,9 @@ try{
     console.log(a,'restart isolated');
   }
   fs.writeFileSync('/tmp/release','ok');
-  await until(()=>runs().filter(x=>x.status==='done').length===22,'Pi and Hermes survived');
-  for(const a of agents.slice(0,3))await send(await create(a),'go');
-  await until(()=>runs().filter(x=>x.status==='done').length===25,'new resident jobs');
+  await until(()=>runs().filter(x=>x.status==='done').length===firstBatchCount+1,'Hermes survived');
+  for(const a of residentAgents)await send(await create(a),'go');
+  await until(()=>runs().filter(x=>x.status==='done').length===firstBatchCount+agents.length,'new resident jobs');
   // A broken adapter cannot bring down the API or another agent on a cold start.
   for(const a of agents){
     if(procs[a])await stop(a);
@@ -149,12 +152,13 @@ try{
     assert.equal(state.backends.find(row=>row.id===a).ok,false);
     const others=agents.filter(b=>b!==a);
     const prior=runs().length;
+    const priorDone=runs().filter(x=>x.status==='done').length;
     for(const b of others)assert.equal((await send(await create(b),'go')).accepted,true);
-    await until(()=>{const current=runs();return current.length===prior+4&&current.filter(x=>x.status==='done').length===prior+1;},'siblings after '+a);
+    await until(()=>{const current=runs();return current.length===prior+others.length&&current.filter(x=>x.status==='done').length===priorDone+others.length;},'siblings after '+a);
     fs.writeFileSync(module,original);
     if(procs[a])start(a);
     await until(async()=> (await api('health')).backends.every(x=>x.ok),'restore '+a);
-    console.log(a,'unavailable: all four siblings completed');
+    console.log(a,'unavailable: all '+others.length+' siblings completed');
   }
   console.log('PASS',systemd?'transient launcher simulation':'spawn');
 } catch(e){dump();throw e;}

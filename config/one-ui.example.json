@@ -12,6 +12,7 @@
     ]
   },
   "hindsightModelSync": false,
+  "modelLocalEndpoints": [],
   "titleApi": {
     "baseUrl": "",
     "model": "",

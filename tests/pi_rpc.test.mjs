@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -101,6 +101,38 @@ test('Pi verifies resume and effort, counts model responses and cancels extensio
   await layout(dir);
   await fs.copyFile(new URL('../package.json', import.meta.url), path.join(dir, 'package.json'));
   await fs.writeFile(path.join(dir, 'pi.mjs'), fakePi, { mode: 0o700 });
+  const env = {
+    HOME: dir, PATH: path.dirname(process.execPath) + ':/usr/bin:/bin', TZ: 'Asia/Shanghai',
+    PI_BIN: path.join(dir, 'pi.mjs'), PI_CODING_AGENT_DIR: path.join(dir, 'pi-config'),
+    AGY_BIN: '/bin/false', CODEX_BIN: '/bin/false', HERMES_BIN: '/bin/false',
+    ONE_UI_WORKSPACE: dir, ONE_UI_TITLE_API_BASE: 'http://127.0.0.1:1',
+  };
+  const worker = spawn(process.execPath, [path.join(dir, 'middleware/pi/lib/run_worker.mjs'), '--pi-resident'], {
+    cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let workerErr = '';
+  worker.stderr.on('data', d => { workerErr += d.toString(); });
+  t.after(async () => {
+    if (worker.exitCode === null) {
+      worker.kill('SIGTERM');
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { worker.kill('SIGKILL'); resolve(); }, 3000);
+        worker.once('close', () => { clearTimeout(timer); resolve(); });
+      });
+    }
+  });
+  await exec(process.execPath, ['--input-type=module', '-e', `
+    import { setTimeout as delay } from 'node:timers/promises';
+    import { residentRequest } from './middleware/pi/lib/resident.mjs';
+    for (let i = 0; i < 100; i++) {
+      const ok = await residentRequest({ action: 'ping' }, 500).catch(() => null);
+      if (ok === 'ok') process.exit(0);
+      await delay(50);
+    }
+    throw new Error('pi resident worker did not become ready');
+  `], { cwd: dir, env, timeout: 10000 }).catch(err => {
+    throw new Error(err.message + (workerErr ? '\nworker stderr: ' + workerErr : ''));
+  });
   await exec(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import fs from 'node:fs/promises';

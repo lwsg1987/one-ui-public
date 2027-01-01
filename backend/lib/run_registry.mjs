@@ -76,8 +76,6 @@ const WORKER_ENV_PASSLIST = [
   'HERMES_AGENT_DIR',
   'HERMES_PYTHON',
   'ONE_UI_SANDBOX_DIR',
-  'ONE_UI_OPENCODE_PORT',
-  'ONE_UI_OPENCODE_TOKEN_FILE',
   'PI_BIN',
   'PI_CODING_AGENT_DIR',
   'HTTP_PROXY',
@@ -929,7 +927,7 @@ export async function sendDetachedRunCommand(backend, sid, command, { expectedRu
   if (!state || isTerminalState(state)) return false;
 
   if (expectedRunId && state.runId !== expectedRunId) return false;
-  if (backend !== 'codex' && (backend !== 'agy' || command?.action !== 'respond_request')) return false;
+  if (!['codex', 'pi'].includes(backend) && (command?.action !== 'respond_request' || !['agy', 'opencode'].includes(backend))) return false;
   const accepted = await sendLiveCommand(state.runId, command);
   if (entry && accepted) triggerPump(entry);
   return accepted;

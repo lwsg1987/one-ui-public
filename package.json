@@ -15,6 +15,7 @@
     "test": "bash tests/verify.sh",
     "agy": "node middleware/agy/lib/run_worker.mjs",
     "codex": "node middleware/codex/lib/run_worker.mjs",
-    "opencode": "node middleware/opencode/lib/run_worker.mjs"
+    "opencode": "node middleware/opencode/lib/run_worker.mjs",
+    "pi": "node middleware/pi/lib/run_worker.mjs"
   }
 }

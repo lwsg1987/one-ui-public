@@ -1,5 +1,12 @@
 import { WORKSPACE_DIR, RunnerError } from './backends/common.mjs';
 import { BACKENDS, getDriver, rpc, resolveBinary } from './backends/index.mjs';
+import {
+  GATEWAY_ACTIVE_TTL_MS,
+  GATEWAY_ACTIVE_WINDOW_MS,
+  GATEWAY_IDLE_TTL_MS,
+  GATEWAY_QUOTA_BACKENDS,
+  fetchGatewayUsage,
+} from './gateway_quota.mjs';
 
 export { BACKENDS, WORKSPACE_DIR, RunnerError, resolveBinary };
 export { checkBackendHealth } from './backends/index.mjs';
@@ -59,26 +66,53 @@ export async function fetchNativeModels(backendId, force = false) {
 /* ==================== Native Usage / Quota ==================== */
 const usageCache = new Map();
 const usageInflight = new Map();
+let lastUiActivityAt = 0;
+
+export function markUiActivity(nowMs = Date.now()) {
+  lastUiActivityAt = nowMs;
+}
+
+export function isUiActive(nowMs = Date.now()) {
+  return lastUiActivityAt > 0 && (nowMs - lastUiActivityAt) < GATEWAY_ACTIVE_WINDOW_MS;
+}
+
+function usageTtlMs(backendId, nowMs = Date.now()) {
+  if (GATEWAY_QUOTA_BACKENDS.has(backendId)) {
+    return isUiActive(nowMs) ? GATEWAY_ACTIVE_TTL_MS : GATEWAY_IDLE_TTL_MS;
+  }
+  return 60_000;
+}
+
+function fetchUsageForBackend(backendId) {
+  if (GATEWAY_QUOTA_BACKENDS.has(backendId)) {
+    return fetchGatewayUsage(backendId);
+  }
+  return getDriver(backendId).fetchUsage();
+}
 
 function refreshUsageInBackground(backendId) {
   const existing = usageInflight.get(backendId);
   if (existing) return existing;
   const req = (async () => {
     const hit = usageCache.get(backendId);
+    const fetchedAt = Date.now();
     try {
-      const result = await getDriver(backendId).fetchUsage();
+      const result = await fetchUsageForBackend(backendId);
       const lastGood = result.ok ? result : hit?.lastGood || null;
-      usageCache.set(backendId, { result, lastGood, expiresAt: Date.now() + 60_000 });
+      const ttl = usageTtlMs(backendId, fetchedAt);
+      usageCache.set(backendId, { result, lastGood, fetchedAt, expiresAt: fetchedAt + ttl });
       return result;
     } catch (err) {
       const msg = err?.message || '读取额度失败';
       const fallback = hit?.lastGood
         ? { ...hit.lastGood, stale: true, error: msg }
         : { ok: false, backend: backendId, error: msg, groups: [] };
+      const retryBackoff = GATEWAY_QUOTA_BACKENDS.has(backendId) ? 60_000 : 15_000;
       usageCache.set(backendId, {
         result: fallback,
         lastGood: hit?.lastGood || null,
-        expiresAt: Date.now() + 15_000,
+        fetchedAt: hit?.fetchedAt || fetchedAt,
+        expiresAt: fetchedAt + retryBackoff,
       });
       return fallback;
     }
@@ -91,9 +125,22 @@ function refreshUsageInBackground(backendId) {
   return req;
 }
 
+export async function refreshDueGatewayUsage(nowMs = Date.now()) {
+  const targetTtl = isUiActive(nowMs) ? GATEWAY_ACTIVE_TTL_MS : GATEWAY_IDLE_TTL_MS;
+  const tasks = [];
+  for (const backendId of GATEWAY_QUOTA_BACKENDS) {
+    if (!Object.hasOwn(BACKENDS, backendId)) continue;
+    const hit = usageCache.get(backendId);
+    if (!hit || (nowMs - hit.fetchedAt) >= targetTtl) {
+      tasks.push(refreshUsageInBackground(backendId).catch(() => {}));
+    }
+  }
+  await Promise.allSettled(tasks);
+}
+
 export async function fetchNativeUsage(backendId, force = false) {
   const driver = getDriver(backendId);
-  if (!driver.fetchUsage) {
+  if (!GATEWAY_QUOTA_BACKENDS.has(backendId) && !driver.fetchUsage) {
     return {
       ok: false,
       backend: backendId,
@@ -106,7 +153,10 @@ export async function fetchNativeUsage(backendId, force = false) {
   const now = Date.now();
   const hit = usageCache.get(backendId);
   if (!force && hit) {
-    if (hit.expiresAt > now) {
+    const due = GATEWAY_QUOTA_BACKENDS.has(backendId)
+      ? (now - hit.fetchedAt) >= usageTtlMs(backendId, now)
+      : hit.expiresAt <= now;
+    if (!due) {
       return hit.result;
     }
     void refreshUsageInBackground(backendId).catch(() => {});

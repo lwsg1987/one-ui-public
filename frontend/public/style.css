@@ -851,6 +851,83 @@ button {
   color: var(--warn);
 }
 
+.qgateway {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.qgateway-row {
+  margin-top: 4px;
+}
+
+.qgateway-row:first-child {
+  margin-top: 0;
+}
+
+.qgateway-top {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.qgateway-top b {
+  font-size: 10.5px;
+}
+
+.qgateway .qtrack {
+  height: 5px;
+  margin: 3px 0 2px;
+}
+
+.qgateway .qtime-marker {
+  top: -3px;
+  bottom: -3px;
+  width: 1.5px;
+}
+
+.qgateway-sub {
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+.qgateway-balances {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 8px;
+}
+
+.qgateway-bal {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 10px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.qgateway-bal span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qgateway-bal b {
+  color: var(--ink);
+  font-weight: 600;
+  flex: none;
+}
+
+.qgateway-note {
+  margin-top: 4px;
+  font-size: 9.5px;
+}
+
 /* ================= Main Panel ================= */
 .main {
   min-width: 0;
@@ -6535,13 +6612,16 @@ input { font-family:inherit; }
   content:''; display:block; margin-top:8px; width:min(60%,380px); height:5px;
   border-radius:4px; background:color-mix(in srgb,var(--accent) 22%,transparent);
 }
-.removal-dialog { width:min(400px,92vw); padding:20px; border:1px solid var(--line); border-radius:16px; color:var(--ink); background:var(--canvas); }
-.removal-dialog::backdrop { background:#10182866; }
-.removal-dialog h2 { font-size:18px; margin:0; }
+.removal-dialog, .cli-update-dialog { width:min(400px,92vw); padding:20px; border:1px solid var(--line); border-radius:16px; color:var(--ink); background:var(--canvas); }
+.removal-dialog::backdrop, .cli-update-dialog::backdrop { background:#10182866; }
+.removal-dialog h2, .cli-update-dialog h2 { font-size:18px; margin:0; }
 .removal-dialog p { overflow-wrap:anywhere; }
 .removal-dialog small { color:var(--muted); }
-.removal-dialog footer { display:flex; gap:8px; justify-content:flex-end; margin-top:20px; flex-wrap:wrap; }
+.removal-dialog footer, .cli-update-dialog footer { display:flex; gap:8px; justify-content:flex-end; margin-top:20px; flex-wrap:wrap; }
 .removal-dialog .preview-btn.danger { background:#b91c3c; color:white; }
+.cli-update-dialog ul { padding-inline-start:22px; line-height:1.65; }
+.cli-update-dialog label { display:inline-flex; align-items:center; gap:6px; }
+.cli-update-dialog [role="status"] { color:var(--danger); }
 .code-head > span:first-child { margin-right:auto; }
 .code-head .fold-toggle { order:1; }
 .code-head .copy-btn { order:2; }

@@ -34,6 +34,7 @@ def load_pi(models_file=PI_MODELS, provider_file=PROVIDER_FILE):
             **p,
             "envKey": target.get("envKey"),
             "reasoningContent": target.get("reasoningContent") is True,
+            "discovery": target.get("discovery") is True,
         }
     return providers
 
@@ -98,6 +99,17 @@ def config(providers, runtime=RUNTIME):
             "baseURL": p["baseUrl"],
             "apiKey": "{file:" + str(runtime / (pid + ".key")) + "}",
         }
+        if p.get("discovery"):
+            if api != "openai-responses":
+                raise ValueError(f"Model discovery requires openai-responses for {pid}")
+            conf["provider"][pid] = {"name": p["name"], "npm": package, "options": settings.copy()}
+            conf.setdefault("providers", {})[pid] = {
+                "name": p["name"],
+                "package": "@opencode/ai/providers/openai",
+                "settings": settings,
+                "discovery": {"format": "openai"},
+            }
+            continue
         models = {m["id"]: model(m, reasoning_content) for m in p["models"]}
         if not models or len(models) != len(p["models"]):
             raise ValueError(f"Missing or duplicate models in {pid}")

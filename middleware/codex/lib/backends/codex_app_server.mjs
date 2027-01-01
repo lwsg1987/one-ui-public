@@ -97,6 +97,7 @@ export function createAppServerRunner({
   addCodexLastTokenUsage,
   finalizeCodexTurnUsage,
   loadCodexEnvExtras,
+  readProfileModelConfig,
   splitCodexModel,
   isFork,
 }) {
@@ -107,7 +108,6 @@ export function createAppServerRunner({
     const codexFork = isFork(session);
     const shared = Boolean(run.codexServer);
     const rawModel = model || session.model ? sanitizeCliToken(model || session.model, '') : '';
-    const safeEffort = sanitizeCliToken(effort || session.effort || 'high', 'high');
     const { provider, model: modelSlug } = splitCodexModel(rawModel);
     const hasThread = Boolean(session.cliSessionId);
     const useDefaultModeRequestUserInput = isDefaultModeRequestUserInputEnabled();
@@ -457,19 +457,21 @@ export function createAppServerRunner({
       if (releasing) await releasing;
       if (closeSent) return { accepted: true, sessionId: session.id, backend: 'codex' };
       rpc.attach(channel, session.cliSessionId || '');
-      await rpc.ready;
+      const [profileModel] = await Promise.all([
+        provider ? readProfileModelConfig?.(provider, modelSlug) : null,
+        rpc.ready,
+      ]);
       if (closeSent || run.stopping || run.cancelled || run.done) {
         closeTransport();
         return { accepted: true, sessionId: session.id, backend: 'codex' };
       }
-
       const commonThreadParams = {
         cwd,
         approvalPolicy: 'never',
         sandbox: 'danger-full-access',
-        ...(session.codexInheritRoute ? {} : {
+        ...(profileModel || (session.codexInheritRoute ? {} : {
           config: { web_search: codexWebSearchMode(provider) },
-        }),
+        })),
       };
       if (provider) commonThreadParams.modelProvider = provider;
       if (modelSlug) commonThreadParams.model = modelSlug;
@@ -517,7 +519,11 @@ export function createAppServerRunner({
       const turnParams = {
         threadId: activeThreadId,
         input: buildInputItems(text, attachments),
-        ...(session.codexInheritRoute ? {} : { effort: safeEffort }),
+        ...(session.codexInheritRoute ? {} : {
+          effort: sanitizeCliToken(
+            effort || session.effort || profileModel?.config.model_reasoning_effort || 'high', 'high',
+          ),
+        }),
       };
       if (modelSlug) turnParams.model = modelSlug;
 

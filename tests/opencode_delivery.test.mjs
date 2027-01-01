@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, symlink, link } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, symlink, link, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -36,6 +36,27 @@ test('OpenCode uses only verified exports for original paths in Markdown', async
   const mixed = ['[报告](' + normal + ')', '[外链](https://example.org/a.md)',
     '`' + message + '`', '```md', message, '```', '~~~', message, '~~~'].join('\n');
   assert.equal(await prepareDelivery(mixed, turn), mixed);
+  for (const name of ['opendesign.wasm', 'build.custom-format', 'README', '.env', '测试 (1).wasm']) {
+    const file = path.join(folder, name);
+    await writeFile(file, 'arbitrary export');
+    const encoded = encodeURIComponent(name).replaceAll('(', '%28').replaceAll(')', '%29');
+    const source = 'sandbox:/mnt/data/oneui-' + turn + '/' + encoded;
+    const message = '[下载](' + source + ')';
+    assert.equal(await prepareDelivery(message, turn), message);
+    assert.match(renderMarkdown(message), /api\/file/);
+    const { attachments, rejected } = await receiveFiles([{url: source}], '');
+    assert.equal(rejected, 0);
+    assert.equal(attachments[0].name, name);
+  }
+  const largeFile = path.join(folder, 'large.zip');
+  const largeLink = '[下载](sandbox:/mnt/data/oneui-' + turn + '/large.zip)';
+  await writeFile(largeFile, '');
+  await truncate(largeFile, 1024 ** 3);
+  assert.equal(await prepareDelivery(largeLink, turn), largeLink);
+  assert.equal((await receiveFiles([{url: largeFile}], '')).attachments[0].size, 1024 ** 3);
+  await truncate(largeFile, 1024 ** 3 + 1);
+  assert.match(await prepareDelivery(largeLink, turn), /未交付/);
+  assert.equal((await receiveFiles([{url: largeFile}], '')).rejected, 1);
   for (const file of ['secret.pem', 'sym.md', 'hard.md', 'other.md']) {
     const dest = path.join(folder, file);
     if (file === 'sym.md') await symlink(original, dest);

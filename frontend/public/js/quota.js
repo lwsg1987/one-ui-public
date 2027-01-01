@@ -61,9 +61,11 @@ function parseQuotaReset(value) {
 
 function quotaWindowMs(bucket) {
   const label = String(bucket?.window || bucket?.label || '').toLowerCase();
-  const hours = label.match(/(\d+(?:\.\d+)?)\s*h/);
+  const days = label.match(/(\d+(?:\.\d+)?)\s*d(?:ays?)?\b/);
+  if (days) return Number(days[1]) * 24 * 60 * 60 * 1000;
+  const hours = label.match(/(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\b/);
   if (hours) return Number(hours[1]) * 60 * 60 * 1000;
-  const minutes = label.match(/(\d+(?:\.\d+)?)\s*m/);
+  const minutes = label.match(/(\d+(?:\.\d+)?)\s*m(?:in(?:utes?)?)?\b/);
   if (minutes) return Number(minutes[1]) * 60 * 1000;
   if (/weekly|week|周/.test(label)) return 7 * 24 * 60 * 60 * 1000;
   if (/monthly|month|月/.test(label)) return 30 * 24 * 60 * 60 * 1000;
@@ -131,6 +133,38 @@ function updateQuotaTimeMarkers() {
   });
 }
 
+const GATEWAY_AUTO_BACKENDS = new Set(['pi', 'opencode']);
+const GATEWAY_AUTO_REFRESH_MS = 5 * 60_000;
+const quotaLoadedAtByBackend = new Map();
+let quotaAutoTimer = null;
+let quotaVisibilityBound = false;
+
+function compactDisplayAmount(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\.00(?=$|\/|\s)/g, '');
+}
+
+function maybeRefreshActiveGatewayQuota() {
+  if (document.hidden) return;
+  const backend = state.backend;
+  if (!GATEWAY_AUTO_BACKENDS.has(backend)) return;
+  const lastAt = quotaLoadedAtByBackend.get(backend) || 0;
+  if ((Date.now() - lastAt) >= GATEWAY_AUTO_REFRESH_MS) {
+    void loadQuota(false, backend);
+  }
+}
+
+export function startQuotaAutoRefresh() {
+  if (quotaAutoTimer) clearInterval(quotaAutoTimer);
+  quotaAutoTimer = setInterval(maybeRefreshActiveGatewayQuota, 30_000);
+  if (!quotaVisibilityBound) {
+    quotaVisibilityBound = true;
+    document.addEventListener('visibilitychange', maybeRefreshActiveGatewayQuota);
+  }
+}
+
 export function startQuotaTimeTicker() {
   updateQuotaTimeMarkers();
   if (state.quotaTimeTimer) clearInterval(state.quotaTimeTimer);
@@ -146,12 +180,75 @@ function quotaTrackHtml(pct, cls, bucket) {
   return `<div class="qtrack" title="额度剩余 ${pct == null ? '—' : `${pct.toFixed(1)}%`}；竖条表示距离重置的剩余时间"><div class="qfill ${cls}" style="width:${pct ?? 0}%"></div>${marker}</div>`;
 }
 
+function renderGatewayQuota(data) {
+  const subs = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+  const balances = Array.isArray(data.balances) ? data.balances : [];
+  const errors = Array.isArray(data.errors) ? data.errors : [];
+
+  if (!subs.length && !balances.length && !errors.length) {
+    el.quotaBody.innerHTML = '<span>暂无网关额度数据</span>';
+    return;
+  }
+
+  const subHtml = subs
+    .map((s) => {
+      const pct = s.remaining != null && Number.isFinite(Number(s.remaining))
+        ? Math.max(0, Math.min(100, Number(s.remaining)))
+        : null;
+      const cls = pctLevelClass(pct);
+      const bucket = {
+        window: s.window,
+        label: s.window,
+        reset_iso: s.reset_iso || '',
+      };
+      const resetMs = quotaResetMs(bucket);
+      const resetText = resetMs ? quotaResetText(resetMs) : '';
+      const display = compactDisplayAmount(s.display);
+      const meta = [display, resetText].filter(Boolean).join(' · ');
+      return `
+        <div class="qrow qgateway-row">
+          <div class="qtop qgateway-top">
+            <span>${esc(s.name)}${s.window ? ` · ${esc(s.window)}` : ''}</span>
+            <b class="${cls}">${pct == null ? '—' : `${pct.toFixed(1)}%`}</b>
+          </div>
+          ${quotaTrackHtml(pct, cls, bucket)}
+          ${meta ? `<div class="qsub qgateway-sub"><span>${esc(display ? '已用/上限' : '重置')}</span><span>${esc(meta)}</span></div>` : ''}
+        </div>`;
+    })
+    .join('');
+
+  const balHtml = balances.length
+    ? `<div class="qgateway-balances">${balances
+        .map((b) => {
+          const name = esc(b.name);
+          const balance = esc(String(b.balance ?? '').replace(/\p{Sc}/gu, '').trim());
+          return `<div class="qgateway-bal" title="${name} 剩余 ${balance}"><span>${name}</span><b>${balance}</b></div>`;
+        })
+        .join('')}</div>`
+    : '';
+
+  const errHtml = errors.length
+    ? `<div class="qnote qgateway-note">${errors.map((e) => `${esc(e.name)}：读取失败`).join('；')}</div>`
+    : '';
+
+  const staleHtml = data.stale
+    ? `<div class="qnote qgateway-note">使用缓存额度：${esc(data.error || '上游暂不可达')}</div>`
+    : '';
+
+  el.quotaBody.innerHTML = `<div class="qgateway">${subHtml}${balHtml}${errHtml}${staleHtml}</div>`;
+}
+
 function renderQuota(data) {
   const backendLabel = BACKEND_LIST.find(([id]) => id === state.backend)?.[1] || '';
   el.quotaTitle.textContent = `${backendLabel} · 额度`;
 
   if (!data?.ok) {
     el.quotaBody.innerHTML = `<span>${esc(data?.error || '额度暂不可用')}</span>`;
+    return;
+  }
+
+  if (data.kind === 'gateway') {
+    renderGatewayQuota(data);
     return;
   }
 
@@ -241,6 +338,7 @@ export async function loadQuota(force = false, backend = state.backend) {
     const qs = force ? '?refresh=1' : '';
     const data = await api(`/api/${backend}/usage${qs}`);
     if (!isLatestResourceSeq(seqKey, seq)) return;
+    quotaLoadedAtByBackend.set(backend, Date.now());
     state.quotaByBackend.set(backend, data);
     if (backend !== state.backend) return;
     renderQuota(data);

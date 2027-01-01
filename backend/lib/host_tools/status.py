@@ -514,8 +514,8 @@ def _http(url: str, timeout=2.0):
 _BACKEND_META = (
     ("agy", "反重力 (agy)", "one-ui-agy-acp.service", "system"),
     ("codex", "Codex", "one-ui-codex-worker.service", "system"),
+    ("pi", "Pi", "one-ui-pi-worker.service", "system"),
     ("opencode", "OpenCode", "opencode-bridge.service", "system"),
-    ("pi", "Pi", "", "ondemand"),
     ("hermes", "Hermes", os.environ.get("ONE_UI_HERMES_MONITOR_UNIT", ""), "user"),
 )
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 const root=path.resolve(import.meta.dirname,'..');
-for (const folder of ['ingress','frontend','backend',...['agy','codex','opencode','hermes','pi'].map(a=>'middleware/'+a)]) {
+for (const folder of ['ingress','frontend','backend',...['agy','codex','pi','opencode','hermes'].map(a=>'middleware/'+a)]) {
   test(folder+' imports no other component',()=>{
     const dir=path.join(root,folder);
     for(const file of fs.readdirSync(dir,{recursive:true})){
@@ -20,7 +20,7 @@ for (const folder of ['ingress','frontend','backend',...['agy','codex','opencode
 }
 
 test('independently packaged workers carry identical shared execution code', () => {
-  const agents = ['agy', 'codex', 'hermes', 'opencode', 'pi'];
+  const agents = ['agy', 'codex', 'hermes', 'pi', 'opencode'];
   for (const name of ['runners', 'file_lock', 'questions', 'live_control']) {
     const read = agent => fs.readFileSync(path.join(root, 'middleware', agent, 'lib', name + '.mjs'), 'utf8');
     const reference = read(agents[0]);

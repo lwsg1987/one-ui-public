@@ -2,7 +2,7 @@ import { BACKEND_LIST } from './config.js';
 import { toast } from './diagnostics.js';
 import { el } from './dom.js';
 import { ICON_SPARK, ICON_COPY } from './icons.js';
-import { fileUrl, renderLocalFileControl, renderMarkdown, renderStreamMarkdown } from './markdown.js';
+import { fileDownloadAttrs, fileUrl, renderLocalFileControl, renderMarkdown, renderStreamMarkdown } from './markdown.js';
 import { mountQuestionCards, stripDuplicateQuestionBlocks } from './questions.js';
 import {
   isMessageRedactionExpired,
@@ -329,12 +329,11 @@ function turnUsage(message) {
 function messageUsageFooter(m) {
   if (m.role !== 'assistant') return '';
   const usage = turnUsage(m);
-  const useSessionFallback = state.backend !== 'pi';
-  const model = String(m.model || (useSessionFallback && (state.current?.model || state.defaultModel)) || '')
+  const model = String(m.model || state.current?.model || state.defaultModel || '')
     .split('/').pop() || '—';
-  const effort = String(m.effort || (useSessionFallback && state.current?.effort) || '').trim();
+  const effort = String(m.effort || state.current?.effort || '').trim();
   const input = usage?.input;
-  const reasoning = state.backend === 'opencode' ? usageNumber(m.usage, 'reasoning_tokens') : null;
+  const reasoning = null;
   const output = usage?.output != null ? usage.output + (reasoning || 0) : null;
   const cached = usage?.cached;
   const inputNumber = input == null ? NaN : Number(input);
@@ -349,13 +348,12 @@ function messageUsageFooter(m) {
     m.model || m.effort || m.usage || m.durationMs != null || m.duration_ms != null
   );
   if (!hasFooterData) return '';
-  const effortLabel = state.backend === 'pi' && effort && !m.selectionVerified ? '请求推理' : '推理';
+  const effortLabel = '推理';
   const parts = [
     `模型 ${model}`,
     `${effortLabel} ${effort || '—'}`,
     `输入 ${formatUsageTokens(input)}`,
     `输出 ${formatUsageTokens(output)}` + (reasoning > 0 ? `（含推理 ${formatUsageTokens(reasoning)}）` : ''),
-    ...(state.backend === 'opencode' && m.usage?.usageKnown === false && m.usage.modelCalls > 0 ? ['用量未知'] : []),
     `缓存 ${cacheRate}`,
     `耗时 ${formatUsageDuration(m.durationMs ?? m.duration_ms)}`,
   ];
@@ -443,7 +441,7 @@ function createMessageElement(m) {
     attWrap.innerHTML = m.attachments
       .map((a) => {
         if (!isUser && a.is_image) {
-          return `<span class="md-img-card"><a href="${esc(fileUrl(a.path))}" target="_blank" rel="noopener noreferrer"><img src="${esc(fileUrl(a.path))}" alt="${esc(a.name)}" loading="lazy"></a><span class="md-img-bar"><span>${esc(a.name)}</span><a class="md-img-dl" href="${esc(fileUrl(a.path,true))}" download>下载原图</a></span></span>`;
+          return `<span class="md-img-card"><a href="${esc(fileUrl(a.path))}" target="_blank" rel="noopener noreferrer"><img src="${esc(fileUrl(a.path))}" alt="${esc(a.name)}" loading="lazy"></a><span class="md-img-bar"><span>${esc(a.name)}</span><a class="md-img-dl" ${fileDownloadAttrs(a.path)}>下载原图</a></span></span>`;
         }
         const href = esc(fileUrl(a.path));
         if (a.is_image) {
@@ -474,6 +472,7 @@ function createMessageElement(m) {
     const masked = !isLiveStream && isMessageRedactionExpired(m.createdAt);
     const displayContent = stripDuplicateQuestionBlocks(m.content || '', m.questions);
     mdDiv.innerHTML = renderMarkdown(displayContent, {
+      hideProviderReferences: true,
       isStreaming: isLiveStream,
       redactionMap: state.currentRedactionMap,
       maskCredentials: masked,
@@ -746,7 +745,7 @@ const streamViews = new WeakMap();
 function renderStreamTail(bubble, content) {
   hideEmptyAssistantRow(bubble.closest('.msg'), state.streamMsgRef, content);
   const previous = streamViews.get(bubble);
-  const result = renderStreamMarkdown(content, previous);
+  const result = renderStreamMarkdown(content, previous, { hideProviderReferences: true });
   let lastStable = result.reset ? null : previous.lastStable;
   while (bubble.lastChild && bubble.lastChild !== lastStable) bubble.lastChild.remove();
   if (result.frozen) {
@@ -954,7 +953,7 @@ export function renderStreamingSteps() {
   const label = String(state.runningLabel || '').trim();
   const title = String(latest?.title || '').trim();
   const line = String(latest?.detail || '').trim();
-  const generic = /^(?:AGY|Codex|Hermes|Pi|OpenCode)\s*正在(?:思考|执行)/i.test(label);
+  const generic = /^(?:AGY|Codex|Hermes|Pi)\s*正在(?:思考|执行)/i.test(label);
   const detail = latest?.status === 'running' && line ? line
     : label && !generic ? label : line || label;
   const activity = [title, detail !== title ? detail : ''].filter(Boolean).join(' · ')

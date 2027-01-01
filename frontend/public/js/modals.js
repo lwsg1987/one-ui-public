@@ -1,7 +1,8 @@
 import { api } from './api.js';
 import { toast } from './diagnostics.js';
 import { el } from './dom.js';
-import { fileUrl, renderMarkdown } from './markdown.js';
+import { riskyDownloadName } from './file_types.js';
+import { fileDownloadTarget, fileUrl, renderMarkdown } from './markdown.js';
 import { jumpToMessage } from './messages.js';
 import { state } from './state.js';
 import { esc, fmtTime, formatBytes } from './utils.js';
@@ -211,6 +212,8 @@ function resetPreview() {
   el.previewCopy.textContent = '复制';
   el.previewToggleMode.classList.add('hidden');
   el.previewDownload.removeAttribute('href');
+  delete el.previewDownload.dataset.riskDownload;
+  delete el.previewDownload.dataset.riskName;
   return ++previewSeq;
 }
 
@@ -228,7 +231,9 @@ export async function openFilePreview(filePath) {
   const fallbackName = filePath.split('/').pop() || '文件预览';
   el.previewTitle.textContent = fallbackName;
   el.previewMeta.textContent = filePath;
-  el.previewDownload.href = fileUrl(filePath, true);
+  const { href, riskUrl } = fileDownloadTarget(filePath);
+  el.previewDownload.href = href;
+  if (riskUrl) el.previewDownload.dataset.riskDownload = riskUrl;
   el.previewToggleMode.classList.add('hidden');
   el.previewNotice.classList.add('hidden');
   el.previewBody.innerHTML = '<div class="preview-loading">正在加载预览内容…</div>';
@@ -267,7 +272,90 @@ export async function openFilePreview(filePath) {
   }
 }
 
+export async function openFilePreviewByUrl({
+  name = '文件预览',
+  displayPath = '',
+  previewUrl = '',
+  downloadUrl = '',
+  risky = false,
+} = {}) {
+  if (!previewUrl) return;
+  const seq = resetPreview();
+  previewRequest = new AbortController();
+  const fallbackName = String(name || displayPath.split('/').pop() || '文件预览');
+  el.previewTitle.textContent = fallbackName;
+  el.previewMeta.textContent = displayPath || fallbackName;
+  if (downloadUrl) {
+    if (risky) {
+      el.previewDownload.href = '#';
+      el.previewDownload.dataset.riskDownload = downloadUrl;
+      el.previewDownload.dataset.riskName = fallbackName;
+    } else {
+      el.previewDownload.href = downloadUrl;
+      delete el.previewDownload.dataset.riskDownload;
+      delete el.previewDownload.dataset.riskName;
+    }
+  }
+  el.previewToggleMode.classList.add('hidden');
+  el.previewNotice.classList.add('hidden');
+  el.previewBody.innerHTML = '<div class="preview-loading">正在加载预览内容…</div>';
+  el.previewModal.classList.remove('hidden');
+
+  try {
+    const data = await api(previewUrl, {
+      signal: AbortSignal.any([previewRequest.signal, AbortSignal.timeout(15000)]),
+    });
+    if (seq !== previewSeq) return;
+    el.previewCopy.disabled = false;
+    if (data.truncated) el.previewCopy.textContent = '复制预览部分';
+    previewState.path = data.path || displayPath || fallbackName;
+    previewState.content = data.content || '';
+    previewState.ext = String(data.ext || '').toLowerCase();
+    previewState.renderedMode = true;
+
+    el.previewTitle.textContent = data.name || fallbackName;
+    el.previewMeta.textContent = `${formatBytes(data.size)} · ${previewState.path}`;
+
+    if (data.truncated) {
+      el.previewNotice.textContent = `文件较大（共 ${formatBytes(data.size)}），此处仅预览前 512 KB，完整内容请点击右上角「下载」。`;
+      el.previewNotice.classList.remove('hidden');
+    }
+
+    const canToggle =
+      previewState.ext === '.md' ||
+      previewState.ext === '.markdown' ||
+      previewState.ext === '.json';
+    el.previewToggleMode.classList.toggle('hidden', !canToggle);
+    renderPreviewBody();
+  } catch (err) {
+    if (seq !== previewSeq) return;
+    el.previewCopy.disabled = true;
+    el.previewBody.innerHTML = `<div class="preview-loading">预览失败：${esc(err.message)}</div>`;
+  }
+}
+
+function confirmRiskyDownload(event) {
+  if (event.type === 'auxclick' && event.button !== 1) return;
+  const link = event.target.closest?.('a[data-risk-download]');
+  if (!link) return;
+  event.preventDefault();
+  const url = new URL(link.dataset.riskDownload, location.origin);
+  const isApiFile = url.pathname === '/api/file';
+  const isCollabDeliverable = /^\/api\/collab\/tasks\/[^/]+\/deliverables\/[^/]+$/.test(url.pathname);
+  if (url.origin !== location.origin || (!isApiFile && !isCollabDeliverable) || url.searchParams.get('download') !== '1') return;
+  const name = isApiFile
+    ? riskyDownloadName(url.searchParams.get('path'))
+    : riskyDownloadName(link.dataset.riskName || url.pathname);
+  if (!name || !window.confirm(`「${name}」可能包含可执行代码、敏感数据或未知内容。确认来源可信后再打开。继续下载？`)) return;
+  const download = document.createElement('a');
+  download.href = url.href;
+  download.download = '';
+  download.click();
+}
+
 export function bindPreviewActions() {
+  document.addEventListener('click', confirmRiskyDownload);
+  document.addEventListener('auxclick', confirmRiskyDownload);
   el.previewBackdrop.onclick = closeFilePreview;
   el.previewClose.onclick = closeFilePreview;
   el.previewToggleMode.onclick = () => {

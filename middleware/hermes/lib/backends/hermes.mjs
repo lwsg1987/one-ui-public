@@ -65,10 +65,22 @@ function unquoteYaml(val) {
   return s;
 }
 
+
 function providerDisplayLabel(providerId, rawName = '') {
+  if (providerId === 'gateway') return 'Gateway';
   const clean = String(rawName || '').trim().replace(/\s*\([^)]*\)\s*$/, '').trim();
   if (clean && clean.length <= 24) return clean;
   return providerId;
+}
+
+function modelDisplayLabel(providerId, slug) {
+  if (providerId !== 'gateway') return slug;
+  const slash = slug.indexOf('/');
+  if (slash <= 0) return slug;
+  const supplier = slug.slice(0, slash);
+  if (supplier === 'group') return slug;
+  const model = slug.slice(slash + 1);
+  return `${model} · ${supplier}`;
 }
 
 export function parseHermesConfig(text) {
@@ -226,7 +238,8 @@ function buildHermesModelsPayload({ defaultModel, defaultProvider, defaultReason
   const defaultProvLabel = defaultProvider
     ? providerDisplayLabel(defaultProvider, defaultProvObj?.name)
     : '';
-  const defaultDisplay = [defaultProvLabel, defaultModel].filter(Boolean).join(' · ') || '默认';
+  const defaultLabel = modelDisplayLabel(defaultProvider, defaultModel);
+  const defaultDisplay = [defaultProvLabel, defaultLabel].filter(Boolean).join(' · ') || '默认';
 
   const found = [];
   const seen = new Set();
@@ -249,7 +262,7 @@ function buildHermesModelsPayload({ defaultModel, defaultProvider, defaultReason
         provider: prov.id,
         providerName: provLabel,
         model: slug,
-        name: `${provLabel} · ${slug}`,
+        name: `${provLabel} · ${modelDisplayLabel(prov.id, slug)}`,
         backend: 'hermes',
         efforts: HERMES_REASONING_LEVELS,
       });
@@ -266,7 +279,7 @@ function buildHermesModelsPayload({ defaultModel, defaultProvider, defaultReason
         provider: defaultProvider || 'default',
         providerName: provLabel,
         model: defaultModel,
-        name: `${provLabel} · ${defaultModel}`,
+        name: `${provLabel} · ${defaultLabel}`,
         backend: 'hermes',
         efforts: HERMES_REASONING_LEVELS,
       });

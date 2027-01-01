@@ -9,6 +9,7 @@ import { resolveBackendDefaults } from './js/models.js';
 import { switchBackend, openNewSessionForBackend } from './js/sessions.js';
 import { initModelPicker } from './js/model-picker.js';
 import { initWorkspaceTools } from './js/workspace-tools.js';
+import { placeCollabSidebarEntry } from './js/collab.js';
 import { sessionCacheKey, getTimeZone } from './js/utils.js';
 
 const panel = $('#studioPanel');
@@ -22,10 +23,10 @@ const icons = {
   codex: '<path fill="#4c88ec" d="M8.8 20a6.8 6.8 0 0 1-2.3-13A7 7 0 0 1 19 8.7 5.8 5.8 0 0 1 17 20Z"/><path stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" fill="none" d="m8 10 3 2.5L8 15m5 0h3"/>',
   agy: '<path fill="#8878e8" d="M2 18 9 5q3-5 6 0l7 13q.8 2-1.8 1l-5-3-3-6-3 6-5.2 3q-2.7 1-2-1Z"/><path fill="#c288df" d="m12 12 3 6-3 3-3-3z"/>',
   hermes: '<path fill="#df944c" d="M1 4q6 0 10 4v11L7 16v-3Q2 12 2 9l5 1Q1 8 1 4Zm22 0q-6 0-10 4v11l4-3v-3q5-1 5-4l-5 1q6-2 6-6Z"/>',
+  pi: '<rect x="1" y="1" width="22" height="22" rx="6" fill="#d94862"/><path d="M5.2 7.4h13.6M9.1 7.4c0 4.2-.6 7.3-1.8 9.8M14.9 7.4v7.6c0 1.9.9 2.7 2.5 2.1" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 
 function agentIcon(backend) {
-  if (backend === 'pi') return '<span class="agent-symbol" aria-hidden="true">π</span>';
   return `<svg class="agent-symbol" aria-hidden="true" viewBox="0 0 24 24">${icons[backend] || ''}</svg>`;
 }
 
@@ -208,6 +209,7 @@ extraNew.onchange = () => {
   setDrawer(false);
 };
 quickNewBar.after(extraNew);
+placeCollabSidebarEntry();
 
 function syncQuickNewBar() {
   const enabled = enabledBackendList();

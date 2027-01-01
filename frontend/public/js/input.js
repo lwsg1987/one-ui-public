@@ -157,7 +157,7 @@ export function updateComposerAvailability() {
   el.stop.disabled = state.navigating || state.sending || state.stopping;
   el.composerNewChat.disabled = baseDisabled;
   el.attachBtn.disabled = state.navigating || state.sending || state.stopping;
-  el.attachBtn.title = state.backend === 'opencode' ? '上传文件供 OpenCode 读取，视觉模型可直接接收图片（单文件最大 25MB）' : '上传文件（支持图片、PDF、代码等，最大 25MB）';
+  el.attachBtn.title = '上传文件（支持图片、PDF、代码等，最大 25MB）';
   if (el.modelCheckBtn) {
     el.modelCheckBtn.disabled = disabled || state.running;
     el.modelCheckBtn.title = refreshingModels

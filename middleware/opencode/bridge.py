@@ -38,7 +38,46 @@ class Failure(Exception):
 # Only the original, fixed provider URL is allowed. No client-supplied destination.
 MAX_OUTPUT = 32000
 TURN_TIMEOUT = 1800
+UPSTREAM_CONNECT_TIMEOUT = 15
+UPSTREAM_CONNECT_ATTEMPTS = 3
+UPSTREAM_IDLE_TIMEOUT = 240
+MODEL_DISCOVERY_TIMEOUT = 17
+MODEL_REFRESH_TIMEOUT = 35
+MODEL_ROLLBACK_TIMEOUT = 10
+MODEL_DISCOVERY_MAX_BYTES = 4 * 1024 * 1024
+EMPTY_MODEL_DOCUMENT = b'{"object":"list","data":[]}'
+FALLBACK_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 SID = r"ses_[a-zA-Z0-9_-]{1,100}"
+
+
+def extract_discovery_efforts(documents, pid, mid):
+    raw = documents.get(pid)
+    if not raw:
+        return []
+    try:
+        rows = json.loads(raw).get("data")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("id") != mid:
+            continue
+        found = []
+        levels = row.get("reasoning_levels")
+        if isinstance(levels, list):
+            for item in levels:
+                if isinstance(item, str) and item.strip() and item != "default" and item not in found:
+                    found.append(item.strip())
+        if not found:
+            supported = row.get("supported_reasoning_levels")
+            if isinstance(supported, list):
+                for item in supported:
+                    effort = item.get("effort") if isinstance(item, dict) else None
+                    if isinstance(effort, str) and effort.strip() and effort != "default" and effort not in found:
+                        found.append(effort.strip())
+        return found
+    return []
 
 
 WORK_DIR = Path(os.environ.get("OC_WORKDIR", STATE / "workspace"))
@@ -68,8 +107,8 @@ def delivery_instruction(text, key):
         f"oneUI 文件交付规则（仅当用户要求交付文件时执行）：工作区 {workspace}/ 内可公开的普通文件可直接使用 Markdown 绝对路径链接。"
         "工作区外的路径不能直接下载。若用户明确要求发文件且允许复制，把核实过的普通文件复制到本轮专用目录 "
         f"{sandbox}/{target}/，保留原件，核对副本内容和大小，回复 [下载文件](sandbox:/mnt/data/{target}/实际文件名)。"
-        "已有 /mnt/data/ 文件用 sandbox:/mnt/data/ 链接。使用真实文件名，不加反引号。工作区路径含空格或括号时使用安全命名的交付副本。"
-        "不复制敏感文件、内部数据、链接或超过 50 MiB 的文件。遵守用户的写入限制，未获准复制时说明原因并请求许可，不能声称可下载。"
+        "已有交付目录里的文件用 sandbox:/mnt/data/ 链接，支持任意扩展名和无扩展名。使用真实文件名，不加反引号；链接中对空格和括号做 URL 编码。"
+        "只复制用户授权交付的普通文件，遵守用户对敏感文件和写入的限制。交付文件单个最大 1 GiB，使用文件链接发送大文件。符号链接无法交付。"
     )
 
 
@@ -226,9 +265,143 @@ def tool_event(part):
     }
 
 
+FORM_ID = r"[a-zA-Z0-9_-]{1,120}"
+FORM_TYPES = ("string", "multiselect", "boolean", "number", "integer")
+
+
+def form_summary(form):
+    if not isinstance(form, dict):
+        return None
+    fid = str(form.get("id") or "").strip()
+    if not fid or not re.fullmatch(FORM_ID, fid):
+        return None
+    raw_fields = form.get("fields")
+    if not isinstance(raw_fields, list):
+        return None
+    fields = []
+    for raw in raw_fields:
+        if not isinstance(raw, dict) or raw.get("hidden") is True:
+            continue
+        ftype = raw.get("type")
+        key = str(raw.get("key") or "").strip()
+        if ftype not in FORM_TYPES or not key or len(key) > 128:
+            continue
+        item = {"key": key, "type": ftype}
+        if isinstance(raw.get("title"), str) and raw["title"].strip():
+            item["title"] = raw["title"].strip()[:240]
+        if isinstance(raw.get("description"), str) and raw["description"].strip():
+            item["description"] = raw["description"].strip()[:4000]
+        if isinstance(raw.get("required"), bool):
+            item["required"] = raw["required"]
+        if isinstance(raw.get("custom"), bool):
+            item["custom"] = raw["custom"]
+        raw_opts = raw.get("options")
+        if isinstance(raw_opts, list):
+            opts = []
+            for opt in raw_opts[:12]:
+                if not isinstance(opt, dict):
+                    continue
+                val = opt.get("value")
+                lbl = opt.get("label")
+                if not isinstance(val, str) or not val:
+                    continue
+                o = {"value": val[:500], "label": (lbl if isinstance(lbl, str) and lbl.strip() else val)[:500]}
+                if isinstance(opt.get("description"), str) and opt["description"].strip():
+                    o["description"] = opt["description"].strip()[:1000]
+                opts.append(o)
+            if opts:
+                item["options"] = opts
+        fields.append(item)
+        if len(fields) >= 12:
+            break
+    if not fields:
+        return None
+    out = {"id": fid, "fields": fields}
+    if isinstance(form.get("title"), str) and form["title"].strip():
+        out["title"] = form["title"].strip()[:240]
+    return out
+
+
+def coerce_form_answer(form, raw_answer):
+    if not isinstance(raw_answer, dict):
+        raise Failure(400, "Expected form answer object")
+    out = {}
+    for field in form.get("fields", ()):
+        key = field["key"]
+        if key not in raw_answer:
+            continue
+        ftype = field["type"]
+        val = raw_answer[key]
+        opts = field.get("options") or []
+        label_to_value = {o["label"]: o["value"] for o in opts}
+        valid_values = {o["value"] for o in opts}
+        allow_custom = (not opts) or field.get("custom") is not False
+        if ftype == "string":
+            if isinstance(val, list):
+                if not val or not isinstance(val[0], str):
+                    continue
+                text = val[0].strip()
+            elif isinstance(val, str):
+                text = val.strip()
+            else:
+                raise Failure(400, "Invalid string form answer")
+            if not text:
+                continue
+            mapped = label_to_value.get(text, text)
+            if not allow_custom and mapped not in valid_values:
+                raise Failure(400, "Answer not in form options")
+            out[key] = mapped[:4000]
+        elif ftype == "multiselect":
+            items = val if isinstance(val, list) else ([val] if isinstance(val, str) else None)
+            if items is None:
+                raise Failure(400, "Invalid multiselect form answer")
+            cleaned = []
+            for entry in items[:12]:
+                if not isinstance(entry, str):
+                    raise Failure(400, "Invalid multiselect form option")
+                text = entry.strip()
+                if not text:
+                    continue
+                mapped = label_to_value.get(text, text)
+                if not allow_custom and mapped not in valid_values:
+                    raise Failure(400, "Answer not in form options")
+                if mapped not in cleaned:
+                    cleaned.append(mapped[:2000])
+            if cleaned:
+                out[key] = cleaned
+        elif ftype == "boolean":
+            if isinstance(val, bool):
+                out[key] = val
+            elif isinstance(val, str):
+                low = val.strip().lower()
+                if low in ("true", "1", "yes", "是"):
+                    out[key] = True
+                elif low in ("false", "0", "no", "否"):
+                    out[key] = False
+                else:
+                    raise Failure(400, "Invalid boolean form answer")
+            else:
+                raise Failure(400, "Invalid boolean form answer")
+        elif ftype in ("integer", "number"):
+            if isinstance(val, bool):
+                raise Failure(400, "Invalid numeric form answer")
+            try:
+                num = int(val) if ftype == "integer" else float(val)
+            except (TypeError, ValueError):
+                raise Failure(400, "Invalid numeric form answer") from None
+            if ftype == "number" and not (num == num and abs(num) != float("inf")):
+                raise Failure(400, "Invalid numeric form answer")
+            out[key] = num
+    if not out:
+        raise Failure(400, "Empty form answer")
+    return out
+
+
 class Turn:
-    def __init__(self, sid, key, model):
+    def __init__(self, sid, key, model, effort=None, native_effort=True):
         self.sid, self.key, self.model = sid, key, model
+        self.effort = effort
+        self.native_effort = native_effort
         self.cancel = threading.Event()
         self.finished = threading.Event()
         self.changed = threading.Event()
@@ -236,6 +409,7 @@ class Turn:
         self.text_ids = set()
         self.reasoning_ids = set()
         self.tool_snapshots = {}
+        self.forms = {}
         self.events = []
         self.events_dropped = False
         self.buffer = []
@@ -336,29 +510,116 @@ def atomic_text(path, text):
         Path(temporary).unlink(missing_ok=True)
 
 
+def model_refresh_time_left(deadline, limit):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise Failure(504, "model_refresh_timeout")
+    return min(remaining, limit)
+
+
 class Guard:
-    def configure(self):
-        self.source = json.loads((RUN / "opencode.json").read_text())["provider"]
+    def configure(self, *, background_compaction=True):
+        cfg = json.loads((RUN / "opencode.json").read_text())
+        self.dynamic_source = json.loads(json.dumps(cfg.get("providers", {})))
+        # OpenCode 2.7 merges the V2 provider definition with a same-ID legacy
+        # anchor. Exclude those anchors from the static catalog and validate them
+        # through the discovery path below.
+        self.source = {
+            pid: provider for pid, provider in cfg["provider"].items()
+            if pid not in self.dynamic_source
+        }
         self.keys = {}
         self.urls = {}
         self.callback = secrets.token_urlsafe(32)
         self.recent = OrderedDict()
         self.stopped = OrderedDict()
         self.events_ready = threading.Event()
-        cfg = json.loads((RUN / "opencode.json").read_text())
+        self.discovery_documents = {}
+        self.native_variants = {}
+        if not background_compaction:
+            # V2 background summaries share the session ID and can race the next
+            # tool step without a compaction record to distinguish the requests.
+            cfg.setdefault("compaction", {})["background"] = False
         for pid, p in cfg["provider"].items():
+            if pid in self.dynamic_source:
+                continue
             self.urls[pid] = urlsplit(p["options"]["baseURL"])
             self.keys[pid] = (RUN / (pid + ".key")).read_text().strip()
             if not self.keys[pid]:
                 raise RuntimeError("missing provider credential")
             p["options"]["baseURL"] = self.callback_url(pid)
             p["options"]["apiKey"] = self.callback
+        for pid, p in cfg.get("providers", {}).items():
+            settings = p.get("settings", {})
+            self.urls[pid] = urlsplit(settings["baseURL"])
+            self.keys[pid] = (RUN / (pid + ".key")).read_text().strip()
+            if not self.keys[pid]:
+                raise RuntimeError("missing provider credential")
+            settings["baseURL"] = self.callback_url(pid)
+            settings["apiKey"] = self.callback
+            anchor = cfg.get("provider", {}).get(pid)
+            if isinstance(anchor, dict) and isinstance(anchor.get("options"), dict):
+                anchor["options"]["baseURL"] = self.callback_url(pid)
+                anchor["options"]["apiKey"] = self.callback
         path = RUN / "guarded.json"
         atomic_text(path, json.dumps(cfg, ensure_ascii=False))
         return str(path)
 
     def callback_url(self, pid):
         return f"http://127.0.0.1:{BRIDGE_PORT}/provider/{pid}/v1"
+
+    def fetch_discovery_document(self, pid, deadline):
+        url = self.urls[pid]
+        typ = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        if typ is http.client.HTTPConnection and url.hostname != "127.0.0.1":
+            raise Failure(400, "HTTPS required")
+        upstream = typ(url.hostname, url.port, timeout=model_refresh_time_left(deadline, UPSTREAM_CONNECT_TIMEOUT))
+        try:
+            path = url.path.rstrip("/") + "/models"
+            upstream.request("GET", path, headers={
+                "Authorization": "Bearer " + self.keys[pid],
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+            })
+            sock = upstream.sock
+            sock.settimeout(model_refresh_time_left(deadline, MODEL_DISCOVERY_TIMEOUT))
+            res = upstream.getresponse()
+            if not 200 <= res.status < 300:
+                raise Failure(502, "model_discovery_http_error")
+            data = bytearray()
+            while not res.isclosed() and len(data) <= MODEL_DISCOVERY_MAX_BYTES:
+                sock.settimeout(model_refresh_time_left(deadline, MODEL_DISCOVERY_TIMEOUT))
+                chunk = res.read1(min(65536, MODEL_DISCOVERY_MAX_BYTES + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if len(data) > MODEL_DISCOVERY_MAX_BYTES:
+                raise Failure(502, "model_discovery_invalid")
+            payload = json.loads(data)
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list) or not any(
+                isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip()
+                for row in rows
+            ):
+                raise Failure(502, "model_discovery_invalid")
+            return bytes(data)
+        except TimeoutError:
+            raise Failure(504, "model_refresh_timeout") from None
+        except (OSError, http.client.HTTPException, ValueError):
+            raise Failure(502, "model_discovery_failed") from None
+        finally:
+            upstream.close()
+
+    def relay_models(self, h, pid):
+        if pid not in self.dynamic_source:
+            raise Failure(404, "model discovery is only enabled for V2 providers")
+        data = self.discovery_documents.get(pid) or EMPTY_MODEL_DOCUMENT
+        h.send_response(200)
+        h.send_header("Content-Type", "application/json")
+        h.send_header("Cache-Control", "no-store")
+        h.send_header("Content-Length", str(len(data)))
+        h.end_headers()
+        h.wfile.write(data)
 
     def remember(self, mapping, key, value):
         mapping[key] = value
@@ -427,13 +688,21 @@ class Guard:
         return turn
 
     def relay(self, h, pid, endpoint):
-        if pid not in self.source:
+        provider = self.source.get(pid) or self.dynamic_source.get(pid)
+        if provider is None:
             raise Failure(404, "unknown provider")
-        expected = (
-            "responses"
-            if self.source[pid]["npm"] == "@ai-sdk/openai"
-            else "chat/completions"
-        )
+        if pid in self.dynamic_source:
+            expected = (
+                "responses"
+                if provider.get("package") == "@opencode/ai/providers/openai"
+                else "chat/completions"
+            )
+        else:
+            expected = (
+                "responses"
+                if provider["npm"] == "@ai-sdk/openai"
+                else "chat/completions"
+            )
         sid = h.headers.get("x-opencode-session-id", "")
         if endpoint != expected or not re.fullmatch(SID, sid):
             raise Failure(400, "invalid route")
@@ -450,6 +719,13 @@ class Guard:
         for name in ["max_tokens", "max_completion_tokens", "max_output_tokens"]:
             if isinstance(data.get(name), int):
                 data[name] = min(limit, data[name])
+        if turn and turn.effort and not turn.native_effort:
+            if endpoint == "responses":
+                reasoning = dict(data["reasoning"]) if isinstance(data.get("reasoning"), dict) else {}
+                reasoning["effort"] = turn.effort
+                data["reasoning"] = reasoning
+            else:
+                data["reasoning_effort"] = turn.effort
         url = self.urls[pid]
         typ = (
             http.client.HTTPSConnection
@@ -458,7 +734,7 @@ class Guard:
         )
         if typ is http.client.HTTPConnection and url.hostname != "127.0.0.1":
             raise Failure(400, "HTTPS required")
-        upstream = typ(url.hostname, url.port, timeout=20)
+        upstream = None
         headers = {
             k: v
             for k, v in h.headers.items()
@@ -488,10 +764,37 @@ class Guard:
                 max(0, turn.created + 0.025 - time.monotonic())
             ):
                 raise Failure(400, "cancelled")
-            upstream.connect()
+            # Retry only the pre-request connect/TLS phase (no HTTP bytes sent, zero duplicate billing).
+            for attempt in range(UPSTREAM_CONNECT_ATTEMPTS):
+                if turn and (
+                    turn.cancel.is_set()
+                    or self.pending.get(sid) is not turn
+                    or turn.failure
+                ):
+                    raise Failure(400, "cancelled")
+                upstream = typ(url.hostname, url.port, timeout=UPSTREAM_CONNECT_TIMEOUT)
+                try:
+                    upstream.connect()
+                    break
+                except (OSError, http.client.HTTPException):
+                    upstream.close()
+                    upstream = None
+                    if attempt + 1 >= UPSTREAM_CONNECT_ATTEMPTS:
+                        raise
+                    wait_s = 0.5 * (attempt + 1)
+                    if turn:
+                        if turn.cancel.wait(wait_s):
+                            raise Failure(400, "cancelled")
+                    else:
+                        time.sleep(wait_s)
             if turn:
                 turn.transport = upstream.sock
-            upstream.sock.settimeout(TURN_TIMEOUT)
+            read_timeout = (
+                min(UPSTREAM_IDLE_TIMEOUT, max(1.0, turn.deadline - time.monotonic()))
+                if turn
+                else UPSTREAM_IDLE_TIMEOUT
+            )
+            upstream.sock.settimeout(read_timeout)
             with self.lock:
                 if turn:
                     if (
@@ -535,10 +838,13 @@ class Guard:
         finally:
             if turn:
                 turn.transport = None
-            upstream.close()
+            if upstream is not None:
+                upstream.close()
 
 
 class Backend(Guard):
+    event_path = "/event"
+
     def __init__(self, password):
         self.auth = (
             "Basic " + base64.b64encode(("opencode:" + password).encode()).decode()
@@ -546,12 +852,18 @@ class Backend(Guard):
         self.lock = threading.Lock()
         self.pending = {}
         self.cancelling = {}
+        self.refreshing_models = False
+        self.creating_sessions = 0
+        self.models = {}
+        self.counts = {}
+        self.restart_opencode = None
 
-    def call(self, path, body=None, timeout=15):
+    def call(self, path, body=None, timeout=15, method=None):
         conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
         try:
+            verb = method or ("GET" if body is None else "POST")
             conn.request(
-                "GET" if body is None else "POST",
+                verb,
                 path,
                 None if body is None else json.dumps(body),
                 {"Authorization": self.auth, "Content-Type": "application/json"},
@@ -561,20 +873,21 @@ class Backend(Guard):
                 raise Failure(
                     404 if res.status == 404 else 502, f"OpenCode HTTP {res.status}"
                 )
-            return json.loads(res.read())
+            raw = res.read()
+            return json.loads(raw) if raw else None
         except (OSError, ValueError, http.client.HTTPException):
             raise Failure(502, "OpenCode unavailable or timed out") from None
         finally:
             conn.close()
 
     def verify(self):
+        if self.dynamic_source:
+            raise RuntimeError("V2 discovery providers require the OpenCode v2 API")
         source = self.source
         data = self.call("/provider", timeout=60)
         actual = {p["id"]: p for p in data["all"]}
         if set(source) != set(data["connected"]) or source.keys() != actual.keys():
             raise RuntimeError("Connected provider set differs from Pi")
-        self.models = {}
-        self.counts = {}
         for pid, p in source.items():
             observed = actual[pid]
             if (
@@ -583,7 +896,6 @@ class Backend(Guard):
                 or observed["options"]["apiKey"] != self.callback
             ):
                 raise RuntimeError(f"Provider mismatch for {pid}")
-            self.counts[pid] = len(p["models"])
             for mid, m in p["models"].items():
                 seen = observed["models"][mid]
                 if (
@@ -593,84 +905,79 @@ class Backend(Guard):
                     or not set(m["variants"]).issubset(seen.get("variants", {}))
                 ):
                     raise RuntimeError(f"Model mismatch for {pid}/{mid}")
+        self.publish_models()
+
+    def publish_models(self, dynamic_models=None):
+        models = {}
+        counts = {}
+        native_variants = {}
+        for pid, provider in self.source.items():
+            counts[pid] = len(provider["models"])
+            for mid, model in provider["models"].items():
                 key = pid + "/" + mid
-                self.models[key] = {
+                native = list(model["variants"])
+                native_variants[key] = set(native)
+                models[key] = {
                     "id": key,
-                    "name": m["name"],
-                    "limit": {
-                        **m["limit"],
-                        "output": min(m["limit"]["output"], MAX_OUTPUT),
-                    },
-                    "declaredOutput": m["limit"]["output"],
-                    "input": m["modalities"]["input"],
-                    "efforts": list(m["variants"]),
+                    "name": model["name"],
+                    "limit": {**model["limit"], "output": min(model["limit"]["output"], MAX_OUTPUT)},
+                    "declaredOutput": model["limit"]["output"],
+                    "input": model["modalities"]["input"],
+                    "efforts": native if native else list(FALLBACK_EFFORTS),
                 }
+        for pid, discovered in (dynamic_models or {}).items():
+            counts[pid] = len(discovered)
+            for mid, row in discovered.items():
+                raw_limit = row.get("limit") if isinstance(row.get("limit"), dict) else {}
+                context = raw_limit.get("context") if isinstance(raw_limit.get("context"), int) else 200000
+                output = raw_limit.get("output") if isinstance(raw_limit.get("output"), int) else 32000
+                capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+                inputs = capabilities.get("input") if isinstance(capabilities.get("input"), list) else ["text"]
+                variants = []
+                for variant in row.get("variants") or []:
+                    if isinstance(variant, dict) and isinstance(variant.get("id"), str) and variant["id"]:
+                        if variant["id"] != "default" and variant["id"] not in variants:
+                            variants.append(variant["id"])
+                native_variants[pid + "/" + mid] = set(variants)
+                # Prefer OpenCode-native variants; if dropped, read Gateway discovery
+                # metadata; if upstream omits levels, expose all standard efforts.
+                efforts = (
+                    variants
+                    or extract_discovery_efforts(self.discovery_documents, pid, mid)
+                    or list(FALLBACK_EFFORTS)
+                )
+                key = pid + "/" + mid
+                models[key] = {
+                    "id": key,
+                    "name": row.get("name") or mid,
+                    "limit": {"context": context, "output": min(output, MAX_OUTPUT)},
+                    "declaredOutput": output,
+                    "input": inputs,
+                    # The OneUI adapter adds the universal `default` effort;
+                    # keep bridge output consistent with static providers.
+                    "efforts": efforts,
+                }
+        with self.lock:
+            self.models, self.counts, self.native_variants = models, counts, native_variants
 
     def watch(self):
         # One SSE connection per server. Failure only delays output until completion.
         while True:
             conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=35)
             try:
-                conn.request("GET", "/event", headers={"Authorization": self.auth})
+                conn.request("GET", self.event_path, headers={"Authorization": self.auth})
                 with conn.getresponse() as res:
                     if res.status != 200:
                         raise ValueError()
                     self.events_ready.set()
+                    self.on_events_connected()
                     while line := res.readline(4194304):
                         if not line.startswith(b"data:"):
                             continue
                         try:
-                            ev = json.loads(line[5:])
-                            prop = ev.get("properties", {})
-                            part = prop.get("part", {})
-                            sid = prop.get("sessionID") or part.get("sessionID")
-                            if not isinstance(sid, str):
-                                continue
+                            self.handle_event(json.loads(line[5:]))
                         except (ValueError, AttributeError, RecursionError):
                             continue
-                        with self.lock:
-                            t = self.pending.get(sid)
-                        if not t or not t.started:
-                            continue
-                        ev_type = ev.get("type")
-                        if ev_type == "message.part.updated":
-                            ptype = part.get("type")
-                            if ptype == "text":
-                                if len(t.text_ids) < 128 and part.get("id"):
-                                    t.text_ids.add(part["id"])
-                            elif ptype == "reasoning":
-                                pid_r = part.get("id")
-                                if (
-                                    pid_r
-                                    and pid_r not in t.reasoning_ids
-                                    and len(t.reasoning_ids) < 128
-                                ):
-                                    t.reasoning_ids.add(pid_r)
-                                    t.emit_event("status", "thinking")
-                            elif ptype == "tool":
-                                item = tool_event(part)
-                                if item:
-                                    sig = (
-                                        item["status"],
-                                        item.get("title", ""),
-                                        item.get("exit"),
-                                        item.get("durationMs"),
-                                        bool(item.get("output")),
-                                    )
-                                    if t.tool_snapshots.get(item["key"]) != sig:
-                                        if (
-                                            len(t.tool_snapshots) < 512
-                                            or item["key"] in t.tool_snapshots
-                                        ):
-                                            t.tool_snapshots[item["key"]] = sig
-                                            t.emit_event("tool", item)
-                        elif (
-                            ev_type == "message.part.delta"
-                            and prop.get("field") == "text"
-                            and prop.get("partID") in t.text_ids
-                            and isinstance(prop.get("delta"), str)
-                        ):
-                            t.delta(prop["delta"])
             except (
                 OSError,
                 ValueError,
@@ -684,7 +991,61 @@ class Backend(Guard):
                 conn.close()
             time.sleep(1)
 
+    def handle_event(self, ev):
+        prop = ev.get("properties", {})
+        part = prop.get("part", {})
+        sid = prop.get("sessionID") or part.get("sessionID")
+        if not isinstance(sid, str):
+            return
+        with self.lock:
+            t = self.pending.get(sid)
+        if not t or not t.started:
+            return
+        ev_type = ev.get("type")
+        if ev_type == "message.part.updated":
+            ptype = part.get("type")
+            if ptype == "text":
+                if len(t.text_ids) < 128 and part.get("id"):
+                    t.text_ids.add(part["id"])
+            elif ptype == "reasoning":
+                pid_r = part.get("id")
+                if (
+                    pid_r
+                    and pid_r not in t.reasoning_ids
+                    and len(t.reasoning_ids) < 128
+                ):
+                    t.reasoning_ids.add(pid_r)
+                    t.emit_event("status", "thinking")
+            elif ptype == "tool":
+                item = tool_event(part)
+                if item:
+                    sig = (
+                        item["status"],
+                        item.get("title", ""),
+                        item.get("exit"),
+                        item.get("durationMs"),
+                        bool(item.get("output")),
+                    )
+                    if t.tool_snapshots.get(item["key"]) != sig:
+                        if (
+                            len(t.tool_snapshots) < 512
+                            or item["key"] in t.tool_snapshots
+                        ):
+                            t.tool_snapshots[item["key"]] = sig
+                            t.emit_event("tool", item)
+        elif (
+            ev_type == "message.part.delta"
+            and prop.get("field") == "text"
+            and prop.get("partID") in t.text_ids
+            and isinstance(prop.get("delta"), str)
+        ):
+            t.delta(prop["delta"])
+
     def reserve(self, sid, body):
+        with self.lock:
+            if self.refreshing_models:
+                raise Failure(409, "model_refresh_in_progress")
+            catalog = self.models
         model = body.get("model")
         text = body.get("text")
         effort = body.get("effort")
@@ -693,7 +1054,7 @@ class Backend(Guard):
             key and not re.fullmatch(r"[a-zA-Z0-9_-]{12,80}", key)
         ):
             raise Failure(400, "Invalid turn")
-        if not isinstance(model, str) or model not in self.models:
+        if not isinstance(model, str) or model not in catalog:
             raise Failure(400, "Expected a known provider/model")
         if not isinstance(text, str) or not text.strip():
             raise Failure(400, "Non-empty text required")
@@ -701,24 +1062,31 @@ class Backend(Guard):
         payload = {
             "model": {"providerID": pid, "modelID": mid},
             "parts": prompt_parts(
-                text, body.get("attachments", []), self.models[model]
+                text, body.get("attachments", []), catalog[model]
             ),
         }
         instruction = delivery_instruction(text, key)
         if instruction:
             payload["parts"][0]["text"] += "\n\n【oneUI 文件交付说明】\n" + instruction
+        native_effort = True
         if effort is not None:
-            if effort not in self.models[model]["efforts"]:
+            if effort not in catalog[model]["efforts"]:
                 raise Failure(400, "Unsupported effort")
-            payload["variant"] = effort
+            native_effort = effort in self.native_variants.get(model, ())
+            if native_effort:
+                payload["variant"] = effort
         with self.lock:
+            if self.refreshing_models:
+                raise Failure(409, "model_refresh_in_progress")
+            if catalog is not self.models:
+                raise Failure(409, "model_catalog_changed")
             if key and (sid, key) in self.stopped:
                 raise Failure(409, "Turn already closed")
             if sid in self.pending or sid in self.cancelling:
                 raise Failure(409, "Session busy")
             if len(self.pending) >= 3:
                 raise Failure(429, "Too many concurrent prompts")
-            turn = Turn(sid, key, model)
+            turn = Turn(sid, key, model, effort=effort, native_effort=native_effort)
             self.pending[sid] = turn
             return turn, payload
 
@@ -760,6 +1128,12 @@ class Backend(Guard):
                 self.cancelling.pop(sid, None)
                 attempt["done"].set()
 
+    def on_events_connected(self):
+        pass
+
+    def reply_form(self, sid, form_id, body):
+        raise Failure(409, "Interactive forms are not supported")
+
     def confirm_abort(self, sid, t):
         end = time.monotonic() + 2.5
         while not t.finished.wait(0.01) and time.monotonic() < end:
@@ -781,22 +1155,27 @@ class Backend(Guard):
                 confirmed = False
         return {"aborted": confirmed, **t.usage()}
 
+    def run_native(self, t, payload):
+        return self.call("/session/" + t.sid + "/message", payload, timeout=TURN_TIMEOUT)
+
     def generate(self, t, payload):
         try:
             with self.lock:
                 if t.cancel.is_set():
                     return
                 t.started = True
-            result = self.call(
-                "/session/" + t.sid + "/message", payload, timeout=TURN_TIMEOUT
-            )
+            result = self.run_native(t, payload)
             info = result["info"]
             t.account(info)
             if t.cancel.is_set() or t.failure:
                 return
-            if info.get("error"):
-                t.failure = "generation_failed"
-            elif info.get("finish") in ("unknown", "length", "content-filter", "error"):
+            error = info.get("error")
+            finish = info.get("finish")
+            if error:
+                t.failure = "output_limit" if error.get("type") == "output-limit" else "generation_failed"
+            elif finish == "length":
+                t.failure = "output_limit"
+            elif finish in ("unknown", "content-filter", "error"):
                 t.failure = "incomplete_stream"
             else:
                 msg = message(result, t.files)
@@ -886,20 +1265,27 @@ class Backend(Guard):
             if not t.finished.is_set():
                 self.abort(t.sid, {"turnId": t.key})
 
+    def refresh_models(self):
+        return None
+
     def route(self, method, path, body):
         if method == "GET":
             if path == "/health":
                 h = self.call("/global/health", timeout=5)
+                with self.lock:
+                    models, providers = len(self.models), self.counts
                 return {
                     "healthy": h["healthy"],
                     "version": h["version"],
-                    "models": len(self.models),
-                    "providers": self.counts,
+                    "models": models,
+                    "providers": providers,
                     "eventsConnected": self.events_ready.is_set(),
                     "maxCallsPerStep": 1,
                     "toolContinuation": True,
                 }
-            if path == "/models":
+            if path == "/models" or path == "/models?refresh=1":
+                if path.endswith("?refresh=1"):
+                    self.refresh_models()
                 return list(self.models.values())
             if path == "/sessions":
                 return [session(s) for s in self.call("/session?limit=100")]
@@ -907,7 +1293,15 @@ class Backend(Guard):
             title = body.get("title", "ocbridge")
             if not isinstance(title, str) or not 1 <= len(title) <= 160:
                 raise Failure(400, "Invalid session title")
-            return session(self.call("/session", {"title": title}))
+            with self.lock:
+                if self.refreshing_models:
+                    raise Failure(409, "model_refresh_in_progress")
+                self.creating_sessions += 1
+            try:
+                return session(self.call("/session", {"title": title}))
+            finally:
+                with self.lock:
+                    self.creating_sessions -= 1
         match = re.fullmatch(
             r"/sessions/(ses_[a-zA-Z0-9_-]{1,100})/(messages|abort)", path
         )
@@ -922,7 +1316,377 @@ class Backend(Guard):
                 if action == "abort":
                     return self.abort(sid, body)
                 return self.execute(*self.reserve(sid, body))
+        form_reply = re.fullmatch(
+            r"/sessions/(ses_[a-zA-Z0-9_-]{1,100})/forms/(" + FORM_ID + r")/reply", path
+        )
+        if form_reply and method == "POST":
+            return self.reply_form(form_reply.group(1), form_reply.group(2), body)
         raise Failure(404, "Unknown route")
+
+class V2Backend(Backend):
+    event_path = "/api/event"
+    packages = {
+        "@ai-sdk/openai": "@opencode/ai/providers/openai",
+        "@ai-sdk/openai-compatible": "@opencode/ai/providers/openai-compatible",
+    }
+
+    def call(self, path, body=None, timeout=15):
+        request = super().call
+        if path == "/global/health":
+            info = request("/api/info", timeout=timeout)
+            return {"healthy": True, "version": info["version"]}
+        if path == "/session/status":
+            return request("/api/session/active", timeout=timeout)["data"]
+        if path == "/session":
+            return request("/api/session", body, timeout)["data"]
+        if path == "/session?limit=100":
+            return request("/api" + path, timeout=timeout)["data"]
+        if path == "/location/reload":
+            return request("/api/location/reload", body or {}, timeout=timeout)
+        match = re.fullmatch(r"/session/(" + SID + r")/(message\?limit=(\d+)|abort)", path)
+        if match:
+            sid, route, limit = match.groups()
+            if route == "abort":
+                return request(f"/api/session/{sid}/interrupt", {}, timeout)
+            return [self.normalized(row, sid) for row in reversed(self.history(sid, int(limit), timeout))
+                    if row["type"] in ("assistant", "user")]
+        raise RuntimeError(f"Unmapped OpenCode request: {path}")
+
+    def history(self, sid, limit, timeout=15):
+        # V2 returns newest first, with control records interspersed with messages.
+        return super().call(f"/api/session/{sid}/message?limit={limit}", timeout=timeout)["data"]
+
+    def verify(self, deadline):
+        request = super().call
+        required_providers = set(self.source) | self.discovery_documents.keys()
+        while True:
+            actual = {
+                p["id"]: p for p in request(
+                    "/api/provider", timeout=model_refresh_time_left(deadline, 3)
+                )["data"]
+            }
+            rows = request("/api/model", timeout=model_refresh_time_left(deadline, 3))["data"]
+            models = {(m["providerID"], m["id"]): m for m in rows}
+            static_ready = all(
+                (pid, mid) in models
+                for pid, provider in self.source.items()
+                for mid in provider["models"]
+            )
+            dynamic_ready = all(
+                any(m.get("providerID") == pid and m.get("enabled") for m in rows)
+                for pid in self.discovery_documents
+            )
+            if required_providers <= actual.keys() and static_ready and dynamic_ready:
+                break
+            time.sleep(model_refresh_time_left(deadline, 0.25))
+        if actual.keys() - (self.source.keys() | self.dynamic_source.keys()):
+            raise RuntimeError("OpenCode v2 provider set differs from the guarded catalog")
+        for pid, provider in self.source.items():
+            observed = actual[pid]
+            if (
+                observed["package"] != self.packages[provider["npm"]]
+                or observed["settings"].get("baseURL") != self.callback_url(pid)
+                or observed["settings"].get("apiKey") != self.callback
+            ):
+                raise RuntimeError(f"OpenCode v2 provider mismatch for {pid}")
+            for mid, model in provider["models"].items():
+                seen = models.get((pid, mid))
+                if (
+                    not seen or not seen["enabled"] or seen["modelID"] != mid
+                    or any(seen["limit"].get(k) != v for k, v in model["limit"].items())
+                    or not model["variants"].keys() <= {item["id"] for item in seen["variants"]}
+                ):
+                    raise RuntimeError(f"OpenCode v2 model mismatch for {pid}/{mid}")
+        discovered = {}
+        for pid, provider in self.dynamic_source.items():
+            if pid not in actual:
+                continue
+            observed = actual[pid]
+            if (
+                observed["package"] != provider["package"]
+                or observed["settings"].get("baseURL") != self.callback_url(pid)
+                or observed["settings"].get("apiKey") != self.callback
+            ):
+                raise RuntimeError(f"OpenCode v2 provider mismatch for {pid}")
+            discovered[pid] = {
+                row["id"]: row for row in rows
+                if row.get("providerID") == pid and row.get("enabled") and isinstance(row.get("id"), str)
+            }
+        self.publish_models(discovered)
+
+    def refresh_models(self):
+        if not self.dynamic_source:
+            self.call("/location/reload", {}, timeout=30)
+            return
+        with self.lock:
+            if self.refreshing_models:
+                raise Failure(409, "model_refresh_in_progress")
+            if self.pending or self.cancelling or self.creating_sessions:
+                raise Failure(409, "model_refresh_busy")
+            self.refreshing_models = True
+        try:
+            if not self.restart_opencode:
+                raise Failure(503, "model_refresh_not_ready")
+            started = time.monotonic()
+            documents = {
+                pid: self.fetch_discovery_document(pid, started + MODEL_DISCOVERY_TIMEOUT)
+                for pid in self.dynamic_source
+            }
+            deadline = started + MODEL_REFRESH_TIMEOUT
+            if self.call("/session/status", timeout=model_refresh_time_left(deadline, 3)):
+                raise Failure(409, "model_refresh_busy")
+            self.restart_opencode(documents, deadline)
+        finally:
+            with self.lock:
+                self.refreshing_models = False
+
+    @staticmethod
+    def normalized(row, sid):
+        model = row.get("model") or {}
+        if row["type"] == "user":
+            parts = [{"type": "text", "text": row["text"]}]
+        else:
+            parts = []
+            for part in row["content"]:
+                if part["type"] == "text":
+                    parts.append(part)
+                if part["type"] != "tool" or part["name"] == "read":
+                    continue
+                state = part["state"]
+                if state["status"] == "completed":
+                    parts.extend({"type": "file", "url": f["uri"], "filename": f.get("name"), "mime": f["mime"]}
+                                 for f in state["content"] if f["type"] == "file")
+        return {"info": {
+            "id": row["id"], "sessionID": sid, "role": row["type"],
+            "modelID": model.get("id", ""), "providerID": model.get("providerID", ""),
+            "tokens": row.get("tokens", {}), "finish": row.get("finish"), "error": row.get("error"),
+        }, "parts": parts}
+
+    def authorize_call(self, sid, model):
+        with self.lock:
+            turn = self.pending.get(sid)
+            previous = self.recent.get(sid)
+            if sid in self.cancelling or (turn and (turn.failure or turn.cancel.is_set())):
+                raise Failure(400, "cancelled")
+            if turn and turn.model != model:
+                turn.failure = "model_mismatch"
+                raise Failure(400, "unexpected model")
+        # Most callbacks only need the latest prompt and its preceding records.
+        # Long tool or compaction chains can push that prompt out of this window.
+        for limit in (8, 100):
+            rows = self.history(sid, limit, timeout=5)
+            user_index = next((i for i, row in enumerate(rows) if row["type"] == "user"), None)
+            if user_index is not None:
+                break
+        else:
+            raise Failure(400, "no native turn")
+        parent = rows[user_index]["id"]
+        prior = next((row for row in rows[:user_index] if row["type"] in ("assistant", "compaction")), {})
+        step = None
+        finish = prior.get("finish")
+        if prior.get("type") == "compaction":
+            status = prior.get("status")
+            if status in ("running", "completed"):
+                # The foreground summary and the resumed answer each have a slot.
+                step = (prior["id"], status)
+        elif not prior.get("error") and finish in ("tool-calls", "length"):
+            tools = [part for part in prior.get("content", []) if part.get("type") == "tool"]
+            if (tools or finish == "length") and all(
+                tool.get("state", {}).get("status") in ("completed", "error") for tool in tools
+            ):
+                # OpenCode bounds output-limit continuations and adds its own prompt.
+                step = (prior["id"], finish)
+        with self.lock:
+            if self.pending.get(sid) is not turn or sid in self.cancelling:
+                raise Failure(400, "stale turn")
+            if turn and (not turn.started or turn.cancel.is_set() or turn.failure
+                         or turn.user_id != parent or time.monotonic() >= turn.deadline):
+                raise Failure(400, "not admitted")
+            if self.recent.get(sid) is not previous:
+                raise Failure(400, "concurrent model request")
+            if (previous and previous[0] == parent and (not step or step == previous[1])) or (
+                turn and turn.calls and (not previous or previous[0] != parent)
+            ):
+                if turn:
+                    turn.failure = "output_limit" if finish == "length" else "incomplete_stream"
+                raise Failure(400, "no new continuation step")
+            self.remember(self.recent, sid, (parent, step))
+        return turn
+
+    def on_events_connected(self):
+        with self.lock:
+            active = [(sid, turn) for sid, turn in self.pending.items() if turn.started and not turn.finished.is_set()]
+        for sid, turn in active:
+            try:
+                rows = super().call(f"/api/session/{sid}/form", timeout=5).get("data") or []
+            except (Failure, AttributeError):
+                continue
+            for form in rows:
+                self.record_form_created(form, expected_turn=turn)
+
+    def record_form_created(self, form, expected_turn=None):
+        summary = form_summary(form)
+        if not summary:
+            return
+        sid = form.get("sessionID")
+        if not isinstance(sid, str):
+            return
+        with self.lock:
+            turn = self.pending.get(sid)
+            if not turn or not turn.started or (expected_turn is not None and turn is not expected_turn):
+                return
+            with turn.lock:
+                if summary["id"] in turn.forms or len(turn.forms) >= 32:
+                    return
+                turn.forms[summary["id"]] = summary
+        turn.emit_event("form", summary)
+
+    def record_form_settled(self, kind, data):
+        sid = data.get("sessionID")
+        fid = data.get("id")
+        if not isinstance(sid, str) or not isinstance(fid, str):
+            return
+        with self.lock:
+            turn = self.pending.get(sid)
+        if not turn or not turn.started:
+            return
+        with turn.lock:
+            removed = turn.forms.pop(fid, None)
+        if removed is None:
+            return
+        if kind == "form.replied":
+            turn.emit_event("form_state", {"id": fid, "status": "answered", "answer": data.get("answer")})
+        else:
+            turn.emit_event("form_state", {"id": fid, "status": "expired"})
+
+    def reply_form(self, sid, form_id, body):
+        key = body.get("turnId", "")
+        if not isinstance(key, str) or (key and not re.fullmatch(r"[a-zA-Z0-9_-]{12,80}", key)):
+            raise Failure(400, "Invalid turn")
+        with self.lock:
+            turn = self.pending.get(sid)
+            if not turn or (key and turn.key != key) or turn.cancel.is_set() or turn.finished.is_set():
+                raise Failure(409, "No active matching turn")
+            with turn.lock:
+                form = turn.forms.get(form_id)
+        if not form:
+            raise Failure(404, "Form is no longer pending")
+        answer = coerce_form_answer(form, body.get("answer"))
+        try:
+            super().call(
+                f"/api/session/{sid}/form/{form_id}/reply",
+                {"answer": answer},
+                timeout=10,
+            )
+        except Failure as exc:
+            if exc.status in (404, 409) or "HTTP 409" in exc.reason:
+                with turn.lock:
+                    turn.forms.pop(form_id, None)
+                raise Failure(409, "Form is no longer pending") from None
+            raise
+        with turn.lock:
+            turn.forms.pop(form_id, None)
+        return {"replied": True, "id": form_id}
+
+    def confirm_abort(self, sid, t):
+        with t.lock:
+            pending_forms = list(t.forms)
+        for fid in pending_forms:
+            try:
+                super().call(
+                    f"/api/session/{sid}/form/{fid}?message=cancelled",
+                    timeout=0.7,
+                    method="DELETE",
+                )
+            except Failure:
+                pass
+        return super().confirm_abort(sid, t)
+
+    def handle_event(self, ev):
+        data = ev.get("data", {})
+        if not isinstance(data, dict):
+            return
+        kind = ev.get("type")
+        if kind == "form.created":
+            form = data.get("form")
+            if isinstance(form, dict):
+                self.record_form_created(form)
+            return
+        if kind in ("form.replied", "form.cancelled"):
+            self.record_form_settled(kind, data)
+            return
+        with self.lock:
+            turn = self.pending.get(data.get("sessionID"))
+        if not turn or not turn.started:
+            return
+        if kind == "session.text.delta" and isinstance(data.get("delta"), str):
+            turn.delta(data["delta"])
+        elif kind == "session.reasoning.started":
+            turn.emit_event("status", "thinking")
+        elif kind == "session.tool.input.started":
+            key, name = data.get("id"), data.get("name")
+            if isinstance(key, str) and isinstance(name, str) and len(turn.tool_snapshots) < 512:
+                turn.tool_snapshots[key] = {"name": name, "input": {}, "started": ev.get("created")}
+        elif kind in ("session.tool.called", "session.tool.success", "session.tool.failed"):
+            key = data.get("id")
+            seen = turn.tool_snapshots.get(key)
+            if not seen:
+                return
+            status = {"session.tool.called": "running", "session.tool.success": "completed", "session.tool.failed": "error"}[kind]
+            if kind == "session.tool.called":
+                seen["input"] = data.get("input")
+            content = data.get("content") or []
+            output = "\n".join(part["text"] for part in content if part.get("type") == "text")
+            item = tool_event({"callID": key, "tool": seen["name"], "state": {
+                "status": status, "input": seen["input"], "output": output,
+                "error": (data.get("error") or {}).get("message"),
+                "metadata": data.get("metadata"),
+                "time": {"start": seen["started"], "end": ev.get("created") if status != "running" else None},
+            }})
+            if item:
+                turn.emit_event("tool", item)
+
+    def run_native(self, turn, payload):
+        request = super().call
+        sid = turn.sid
+        request(f"/api/session/{sid}/model", {"model": {
+            "providerID": payload["model"]["providerID"], "id": payload["model"]["modelID"],
+            **({"variant": payload["variant"]} if "variant" in payload else {}),
+        }})
+        turn.user_id = "msg_" + secrets.token_hex(16)
+        if turn.cancel.is_set():
+            raise Failure(400, "cancelled")
+        prompt = {
+            "id": turn.user_id,
+            "text": "".join(part["text"] for part in payload["parts"] if part["type"] == "text"),
+            "files": [{"uri": part["url"], "name": part["filename"]}
+                      for part in payload["parts"] if part["type"] == "file"],
+        }
+        request(f"/api/session/{sid}/prompt", prompt)
+        request(f"/api/experimental/session/{sid}/wait", {}, timeout=TURN_TIMEOUT)
+        rows = self.history(sid, 100)
+        terminal = next((row for row in rows if row["type"] in ("idle", "user")), {})
+        messages = []
+        for row in rows:
+            if row["type"] == "user":
+                if row["id"] != turn.user_id:
+                    raise Failure(409, "stale prompt")
+                break
+            if row["type"] == "assistant":
+                normalized = self.normalized(row, sid)
+                turn.account(normalized["info"])
+                collect_files(normalized["parts"], turn.files)
+                messages.append(normalized)
+            elif row["type"] == "compaction":
+                turn.account(row)
+        else:
+            raise Failure(502, "prompt result missing")
+        if not messages:
+            raise Failure(502, "assistant result missing")
+        info = messages[0]["info"]
+        if terminal.get("outcome") == "failed":
+            info["error"] = terminal.get("error") or info.get("error") or {"type": "unknown"}
+        return {"info": info, "parts": [part for row in reversed(messages) for part in row["parts"]]}
 
 
 def session(s):
@@ -988,8 +1752,9 @@ class Handler(BaseHTTPRequestHandler):
     def process(self):
         try:
             supplied = self.headers.get("Authorization", "").encode()
+            callback_path = urlsplit(self.path)
             callback = re.fullmatch(
-                r"/provider/([A-Za-z0-9_-]+)/v1/(responses|chat/completions)", self.path
+                r"/provider/([A-Za-z0-9_-]+)/v1/(responses|chat/completions|models)", callback_path.path
             )
             auth = (
                 ("Bearer " + self.server.backend.callback).encode()
@@ -1003,6 +1768,8 @@ class Handler(BaseHTTPRequestHandler):
                 or len(self.headers.get_all("Content-Length", [])) > 1
             ):
                 raise Failure(400, "Expected Content-Length")
+            if callback and callback.group(2) == "models" and self.command == "GET":
+                return self.server.backend.relay_models(self, callback.group(1))
             if callback and self.command == "POST":
                 return self.server.backend.relay(self, *callback.groups())
             length = int(self.headers.get("Content-Length", 0))
@@ -1073,8 +1840,9 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     os.umask(0o077)
     password = secrets.token_urlsafe(32)
-    backend = Backend(password)
-    config = backend.configure()
+    modern = os.environ.get("OC_API_VERSION") == "2"
+    backend = V2Backend(password) if modern else Backend(password)
+    config = backend.configure(background_compaction=not modern)
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     env = {
         "HOME": os.environ.get("OC_HOME", str(STATE)),
@@ -1093,63 +1861,150 @@ def main():
         "OPENCODE_DISABLE_PROJECT_CONFIG": "true",
         "OPENCODE_DISABLE_LSP_DOWNLOAD": "true",
         "OPENCODE_DISABLE_EXTERNAL_SKILLS": "true",
+        **({"OPENCODE_DISABLE_GZIP": "1", "OPENCODE_DISABLE_CLAUDE_CODE": "true"} if modern else {}),
     }
-    proc = subprocess.Popen(
-        [
-            BIN,
-            "serve",
-            "--hostname",
-            "127.0.0.1",
-            "--port",
-            str(PORT),
-            "--pure",
-            "--log-level",
-            "ERROR",
-        ],
-        cwd=WORK_DIR,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
-    try:
-        if not select.select([proc.stdout], [], [], 30)[0] or (
-            f"http://127.0.0.1:{PORT}" not in proc.stdout.readline()
-        ):
+    # OpenCode resolves the models from an upstream response staged before its
+    # child starts. The same document can be replayed if a refresh has to roll back.
+    server = Server(("127.0.0.1", BRIDGE_PORT), Handler)
+    server.backend = backend
+    server.timeout = 1
+    token = secrets.token_urlsafe(32)
+    server.auth = ("Bearer " + token).encode()
+    atomic_text(TOKEN_FILE, token)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    proc = None
+    child_lock = threading.Lock()
+    command = [
+        BIN,
+        "serve",
+        "--hostname",
+        "127.0.0.1",
+        "--port",
+        str(PORT),
+        *(["--log-level", "error"] if modern else ["--pure", "--log-level", "ERROR"]),
+    ]
+
+    def stop_child(timeout=6):
+        nonlocal proc
+        if proc is None or proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=1)
+
+    def spawn_child(timeout=30):
+        nonlocal proc
+        proc = subprocess.Popen(
+            command,
+            cwd=WORK_DIR,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+        )
+        stderr_tail = bytearray()
+
+        def drain(stream, sink_buf=None):
+            if sink_buf is None:
+                with open(os.devnull, "w") as sink:
+                    shutil.copyfileobj(stream, sink)
+                return
+            while True:
+                chunk = stream.read(512)
+                if not chunk:
+                    break
+                sink_buf.extend(chunk.encode("utf-8", errors="replace"))
+                if len(sink_buf) > 2048:
+                    del sink_buf[:-2048]
+
+        threading.Thread(target=drain, args=(proc.stderr, stderr_tail), daemon=True).start()
+        url_marker = f"http://127.0.0.1:{PORT}"
+        deadline = time.monotonic() + timeout
+        bound = False
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            ready, _, _ = select.select([proc.stdout], [], [], remaining)
+            if not ready:
+                break
+            line = proc.stdout.readline()
+            if not line:
+                break
+            if url_marker in line:
+                bound = True
+                break
+        if not bound:
+            tail = stderr_tail.decode("utf-8", errors="replace").strip().replace("\n", " | ")
+            if tail:
+                print(f"OpenCode startup stderr: {tail[-500:]}", file=sys.stderr, flush=True)
             raise RuntimeError("OpenCode did not bind its local port")
+        threading.Thread(target=drain, args=(proc.stdout,), daemon=True).start()
 
-        def drain():
-            with open(os.devnull, "w") as sink:
-                shutil.copyfileobj(proc.stdout, sink)
+    def replace_child(documents, deadline):
+        stop_child(model_refresh_time_left(deadline, 6))
+        backend.discovery_documents = documents
+        spawn_child(model_refresh_time_left(deadline, 20))
+        backend.call("/global/health", timeout=model_refresh_time_left(deadline, 3))
+        backend.verify(deadline)
 
-        threading.Thread(target=drain, daemon=True).start()
-        if not backend.call("/global/health", timeout=60)["healthy"]:
-            raise RuntimeError("Unhealthy OpenCode")
-        backend.verify()
+    def restart_child(documents, deadline):
+        with child_lock:
+            previous = backend.discovery_documents
+            startup_errors = (Failure, OSError, RuntimeError, ValueError, KeyError,
+                              TypeError, AttributeError, subprocess.SubprocessError)
+            try:
+                replace_child(documents, deadline)
+            except startup_errors as error:
+                issue = error.reason if isinstance(error, Failure) else type(error).__name__
+                print(f"OpenCode model refresh failed: {issue}", file=sys.stderr, flush=True)
+                try:
+                    replace_child(previous, time.monotonic() + MODEL_ROLLBACK_TIMEOUT)
+                except startup_errors:
+                    with backend.lock:
+                        backend.models, backend.counts, backend.native_variants = {}, {}, {}
+                    stop_child()
+                    raise Failure(503, "model_refresh_recovery_failed") from None
+                raise Failure(502, "model_refresh_recovered") from None
+
+    try:
+        if modern:
+            documents = {}
+            discovery_deadline = time.monotonic() + MODEL_DISCOVERY_TIMEOUT
+            for pid in backend.dynamic_source:
+                try:
+                    documents[pid] = backend.fetch_discovery_document(pid, discovery_deadline)
+                except Failure as error:
+                    print(f"OpenCode provider {pid} discovery unavailable at startup: {error.reason}",
+                          file=sys.stderr, flush=True)
+            replace_child(documents, time.monotonic() + MODEL_REFRESH_TIMEOUT)
+            backend.restart_opencode = restart_child
+        else:
+            spawn_child()
+            if not backend.call("/global/health", timeout=60)["healthy"]:
+                raise RuntimeError("Unhealthy OpenCode")
+            backend.verify()
         threading.Thread(target=backend.watch, daemon=True).start()
         backend.events_ready.wait(3)
         atomic_text(RUN / "attach", password)
-        with Server(("127.0.0.1", BRIDGE_PORT), Handler) as server:
-            server.backend = backend
-            server.timeout = 1
-            token = secrets.token_urlsafe(32)
-            server.auth = ("Bearer " + token).encode()
-            atomic_text(TOKEN_FILE, token)
-            print(
-                f"Ready: {len(backend.models)} models, {len(backend.counts)} providers",
-                flush=True,
-            )
-            while proc.poll() is None:
-                server.handle_request()
-        raise RuntimeError("OpenCode exited")
+        print(
+            f"Ready: {len(backend.models)} models, {len(backend.counts)} providers",
+            flush=True,
+        )
+        while True:
+            with child_lock:
+                if proc.poll() is not None:
+                    raise RuntimeError("OpenCode exited")
+            time.sleep(1)
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=6)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        server.shutdown()
+        server.server_close()
+        stop_child()
 
 
 if __name__ == "__main__":

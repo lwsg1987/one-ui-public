@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { getTimeZone } from './config.mjs';
 import { getDriver } from './backends/index.mjs';
 const HERMES_IMAGE_UNSUPPORTED_MESSAGE = '当前 Hermes 接入不支持图片附件，请移除图片后再发送。';
+const PI_LOGIN_REQUIRED = 'Pi 尚无可用模型。请使用 Pi CLI 登录模型供应商，然后刷新模型列表。';
 import { mapWithConcurrency, setLruCache } from './utils.mjs';
 import { rulesForSend } from './redaction_review.mjs';
 import { cleanExecutionError, collectSessionRedactionMap, redactTextForSend, stripVaultPromptNote } from './redaction.mjs';
@@ -79,7 +80,6 @@ import {
   getSessionTitleState,
   setManualSessionTitle,
 } from './session_titles.mjs';
-const PI_LOGIN_REQUIRED = 'Pi 尚无可用模型。请使用 Pi CLI 登录模型供应商，然后刷新模型列表。';
 import { cancelSessionTitle, scheduleSessionTitle } from './title_generator.mjs';
 
 export { BACKENDS };
@@ -307,6 +307,20 @@ function parseActivityTime(value) {
   return Number.isFinite(time) ? time : 0;
 }
 
+function isHiddenCollabSession(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (row.hiddenInList === true || Boolean(row.collabTaskId)) return true;
+  const title = String(row.title || '').trim();
+  if (/^(?:\[协作\s*·|【多智能体协作)/.test(title)) return true;
+  const firstUser = String(row.firstUserContent || '').trim();
+  if (/^【多智能体协作/.test(firstUser)) return true;
+  if (Array.isArray(row.messages)) {
+    const firstMsg = row.messages.find((m) => m?.role === 'user' && typeof m.content === 'string' && m.content.trim());
+    if (firstMsg && /^【多智能体协作/.test(firstMsg.content.trim())) return true;
+  }
+  return false;
+}
+
 async function collectBackendActiveCandidates(name) {
   const [localRows, nativeRows, archivedEntries, restoredMap] = await Promise.all([
     listStoredSessionSummaries(name),
@@ -317,6 +331,7 @@ async function collectBackendActiveCandidates(name) {
   const archivedIds = new Set(archivedEntries.map((e) => String(e.sessionId)));
   const localIds = new Set(localRows.map((s) => String(s.id)));
   const localCliIds = new Set(localRows.flatMap(managedThreadIds));
+  const visibleLocalRows = localRows.filter((s) => !isHiddenCollabSession(s));
   const nativeById = new Map();
   for (const n of nativeRows) {
     const nid = String(n.id || '');
@@ -325,7 +340,7 @@ async function collectBackendActiveCandidates(name) {
     if (ncid) nativeById.set(ncid, n);
   }
   const merged = [
-    ...localRows.map((s) => {
+    ...visibleLocalRows.map((s) => {
       const nativeMatch = nativeById.get(String(s.cliSessionId || '')) || nativeById.get(String(s.id));
       const localTs = s.updatedAt || s.createdAt;
       const mergedUpdatedAt = nativeMatch?.updatedAt ? maxIsoTimestamp(localTs, nativeMatch.updatedAt) : localTs;
@@ -338,7 +353,7 @@ async function collectBackendActiveCandidates(name) {
       };
     }),
     ...nativeRows
-      .filter((s) => !localIds.has(String(s.id)) && !localCliIds.has(String(s.cliSessionId || s.id)))
+      .filter((s) => !localIds.has(String(s.id)) && !localCliIds.has(String(s.cliSessionId || s.id)) && !isHiddenCollabSession(s))
       .map((s) => ({
         backend: name,
         id: String(s.id),
@@ -459,13 +474,14 @@ function attachAutoArchiveState(backend, session) {
 async function loadTitleSource(name, sid) {
   const stored = await readStoredSession(name, sid);
   if (stored) {
+    if (isHiddenCollabSession(stored)) return null;
     return {
       ...stored,
       messages: Array.isArray(stored.messages) ? stored.messages : [],
     };
   }
   const native = await readNativeHistoryDetail(name, sid);
-  if (!native) return null;
+  if (!native || isHiddenCollabSession(native)) return null;
   return {
     ...native,
     messages: Array.isArray(native.messages) ? native.messages : [],
@@ -625,8 +641,10 @@ export async function getSessions(name, options = {}) {
       listNativeHistorySessions(name, { includeIds: archivedIds }),
     ]);
 
+    // Keep ALL localRows (including hidden collab sessions) in managedIds/managedCliIds so native duplicates are suppressed too
+    const visibleLocalRows = localRows.filter((s) => !isHiddenCollabSession(s));
     const localSummaries = await mapWithConcurrency(
-      localRows,
+      visibleLocalRows,
       AUTO_ARCHIVE_CONCURRENCY,
       (s) => attachAutoArchiveState(name, sessionSummary(name, s))
     );
@@ -679,7 +697,8 @@ export async function getSessions(name, options = {}) {
         !managedIds.has(n.id) &&
         !managedCliIds.has(n.cliSessionId) &&
         !managedCliIds.has(n.id) &&
-        !isPendingNativeDuplicate(n)
+        !isPendingNativeDuplicate(n) &&
+        !isHiddenCollabSession(n)
     );
     const imported = await mapWithConcurrency(
       nativeFiltered,
@@ -1174,11 +1193,40 @@ export async function createSession(name, payload = {}) {
     defaultEffort = m.defaultEffort || '';
   } catch {}
 
+  let sessionCwd = WORKSPACE_DIR;
+  if (payload?.cwd !== undefined && payload?.cwd !== null && payload?.cwd !== '') {
+    if (typeof payload.cwd !== 'string') {
+      throw new HttpError(400, '会话工作目录必须是字符串');
+    }
+    const rawCwd = payload.cwd.trim();
+    if (rawCwd) {
+      const wsReal = await fs.realpath(WORKSPACE_DIR).catch(() => path.resolve(WORKSPACE_DIR));
+      const expanded = rawCwd.startsWith('~/') || rawCwd === '~'
+        ? path.join(process.env.HOME || '/root', rawCwd.slice(1))
+        : rawCwd;
+      const candidate = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(wsReal, expanded);
+      let targetReal;
+      let stat;
+      try {
+        targetReal = await fs.realpath(candidate);
+        stat = await fs.stat(targetReal);
+      } catch {
+        throw new HttpError(400, `会话工作目录不存在或无法访问：${rawCwd}`);
+      }
+      if (!stat.isDirectory()) {
+        throw new HttpError(400, `会话工作路径不是目录：${rawCwd}`);
+      }
+      sessionCwd = targetReal;
+    }
+  }
+
   const created = await createStoredSession(name, {
     title: payload?.title || '新对话',
     model: payload?.model || defaultModel,
     effort: payload?.effort || defaultEffort,
-    cwd: WORKSPACE_DIR,
+    cwd: sessionCwd,
+    hiddenInList: payload?.hiddenInList === true,
+    collabTaskId: typeof payload?.collabTaskId === 'string' ? payload.collabTaskId.trim().slice(0, 64) : '',
   });
   invalidateBackendCaches(name, created.id);
   return {
@@ -1766,12 +1814,12 @@ export async function respondToQuestion(name, sid, payload = {}) {
     throw new HttpError(400, '回答内容不能为空');
   }
 
-  if (name !== 'codex' && (name !== 'agy' || payload.mode === 'history')) {
+  if (payload.mode === 'history' ? name !== 'codex' : !['codex', 'agy', 'opencode', 'pi'].includes(name)) {
     throw new HttpError(409, '当前后端不支持交互式回答');
   }
   if (payload.mode !== 'history') {
     const cmd = { action: 'respond_request', questionId, values, text };
-    const sent = await sendDetachedRunCommand(name,sid,cmd);
+    const sent = await sendDetachedRunCommand(name, sid, cmd);
     if (!sent) throw new HttpError(409, '未确认回答送达，请刷新会话核对问题状态');
     // Only the worker knows the original isSecret flags. It owns live answer persistence.
     return { ok: true, backend: name, sessionId: sid, questionId, dispatchedLive: true, persisted: false };
@@ -1805,7 +1853,7 @@ export async function steerSession(name, sid, payload = {}) {
     : {};
   if (!text && !attachments.length) throw new HttpError(400, '插话内容不能为空');
 
-  if (name !== 'codex') {
+  if (!['codex', 'pi'].includes(name)) {
     throw new HttpError(409, '当前 ' + BACKENDS[name].label + ' 接入不支持运行中插话，可使用排队执行。');
   }
   const verified = [];

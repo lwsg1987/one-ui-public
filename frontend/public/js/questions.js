@@ -88,7 +88,7 @@ function createQuestionCard(group, message, { isLive = false, laterUser = false 
   if (group.mode === 'async' && isInteractive && isLive && state.running) {
     const hint = document.createElement('span');
     hint.className = 'question-card-hint';
-    hint.textContent = state.backend === 'codex' ? '将实时回传给当前任务' : '执行中，点选将加入队列';
+    hint.textContent = (state.backend === 'codex' || state.backend === 'pi') ? '将实时回传给当前任务' : '执行中，点选将加入队列';
     head.appendChild(hint);
   }
   card.appendChild(head);

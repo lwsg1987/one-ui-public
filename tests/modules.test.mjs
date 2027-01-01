@@ -54,7 +54,7 @@ test('registry dispatches only declared drivers and keeps quota support explicit
     }
   }
   assert.equal(getDriver('hermes').fetchUsage, undefined);
-  assert.equal(getDriver('pi').fetchUsage, undefined);
+  assert.equal(getDriver('opencode').fetchUsage, undefined);
   assert.throws(() => client('constructor'), { code: 'INVALID_BACKEND' });
   for(const mod of modules.values()) assert.equal(mod.resolveBinary('unknown'),null);
 });
@@ -196,7 +196,15 @@ test('sandbox links render preview and download controls in history and streamin
     assert.match(zip, /&lt;bundle&gt;/);
     assert.match(zip, /%20A%26B.zip/);
     assert.doesNotMatch(zip, /preview-trigger/);
-    for (const name of ['../test.json', '%2e%2e/test.json', '.env.json', 'key.pem', '%ZZ.json']) {
+    assert.match(zip, /data-risk-download=/);
+    for (const name of ['installer.exe', 'opendesign.wasm', 'README', '.env.json', 'key.pem']) {
+      const html = renderMarkdown('[文件](sandbox:/mnt/data/' + name + ')');
+      assert.match(html, /data-risk-download="\/api\/file/);
+    }
+    const generic = renderMarkdown('[文件](sandbox:/mnt/data/file.custom-format)');
+    assert.match(generic, /href="\/api\/file[^"]+download=1" download/);
+    assert.doesNotMatch(generic, /data-risk-download|preview-trigger/);
+    for (const name of ['../test.json', '%2e%2e/test.json', './file', 'a//b', '%ZZ.json']) {
       assert.doesNotMatch(renderMarkdown('[file](sandbox:/mnt/data/' + name + ')'), /api\/file/);
     }
     assert.doesNotMatch(renderMarkdown('`' + source + '`'), /api\/file/);
@@ -230,7 +238,7 @@ test('Markdown unescapes HTML entities in local links and images without double-
     assert.match(html, /href="\/api\/file\?path=%2Fworkspace%2Fdemo%2Fa%26amp%3Bb\.txt&amp;download=1"/);
 
     // Local non-previewable file:// link
-    assert.match(html, /href="\/api\/file\?path=%2Fworkspace%2Fdemo%2Fa%26b&#39;c\.zip&amp;download=1"/);
+    assert.match(html, /data-risk-download="\/api\/file\?path=%2Fworkspace%2Fdemo%2Fa%26b&#39;c\.zip&amp;download=1"/);
 
     // Image link with & and ' should not duplicate into the outgoing files tray
     assert.match(html, /src="\/api\/file\?path=%2Fworkspace%2Fdemo%2Fa%26b&#39;c\.png"/);
@@ -326,6 +334,31 @@ test('stream snapshots reuse only a matching stable prefix and invalidate change
     assert.ok(renderStreamMarkdown(source, initial).reset);
   } finally {
     state.currentRedactionMap = original;
+  }
+});
+
+test('assistant Markdown hides provider history references without changing source or quoted code', () => {
+  const marker = '<!-- Provider Ref · DemoSourceNoteTextLinkFileTag -->';
+  const opts = { hideProviderReferences: true };
+  const text = '先说一～';
+  assert.equal(renderMarkdown(`${text}${marker}\n\n${marker}`, opts), `<p>${text}</p>`);
+  assert.match(renderMarkdown(marker), /&lt;!-- Provider Ref/);
+  assert.match(renderMarkdown('<!-- other comment -->', opts), /&lt;!-- other comment/);
+  assert.match(renderMarkdown('`' + marker + '`', opts), /<code>&lt;!-- Provider Ref/);
+  assert.match(renderMarkdown('```html\n' + marker + '\n```', opts), /<pre><code>&lt;!-- Provider Ref/);
+
+  const prefix = '第一段\n\n第二段\n\n第三段\n\n';
+  const initial = renderStreamMarkdown(prefix + text, undefined, opts);
+  let frozen = initial.frozen;
+  let previous = initial;
+  for (let size = 1; size <= marker.length; size++) {
+    const source = prefix + text + marker.slice(0, size);
+    const frame = renderStreamMarkdown(source, previous, opts);
+    if (frame.reset) frozen = '';
+    frozen += frame.frozen;
+    assert.equal(frozen + frame.tail, renderMarkdown(prefix + text, opts));
+    assert.equal(frame.source, source);
+    previous = frame;
   }
 });
 

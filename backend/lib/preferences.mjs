@@ -17,6 +17,7 @@ const read = db.prepare('SELECT * FROM prefs');
 const write = db.prepare('INSERT OR REPLACE INTO prefs VALUES (?,?)');
 const drop = db.prepare('DELETE FROM prefs WHERE k=?');
 const allowed = /^oneui:(?:settings|lastBackend|sidebarCollapsed|studio:(?:night|compact|pins)|(?:lastSessionByBackend|backendDefaults|recentModels:v1):(?:agy|codex|hermes|pi|opencode)|composerDrafts:v1:(?:agy|codex|hermes|pi|opencode):[\w-]{1,80}|pendingSends:v1:[\w-]{8,80})$/;
+const cliUpdateAck = /^oneui:cliUpdateAck:(?:agy|codex|opencode):\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 
 export const preferences = {
   snapshot() {
@@ -25,7 +26,9 @@ export const preferences = {
   update(body) {
     const rows = Object.entries(body?.changes || {});
     if (!rows.length || rows.length > 1000 || rows.some(([k,v]) =>
-      !allowed.test(k) || (v !== null && typeof v !== 'string'))) throw new HttpError(400, '偏好记录格式错误');
+      cliUpdateAck.test(k) ? v !== 'true' : !allowed.test(k) || (v !== null && typeof v !== 'string'))) {
+      throw new HttpError(400, '偏好记录格式错误');
+    }
     const conflicts = [];
     const imported = {};
     db.exec('BEGIN IMMEDIATE');

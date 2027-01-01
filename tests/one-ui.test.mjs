@@ -634,7 +634,7 @@ if (args[0] === 'models') {
           await fs.mkdir(path.dirname(file), { recursive: true });
           await fs.writeFile(file, contents);
         }
-        for (const backend of ['agy', 'codex', 'pi']) {
+        for (const backend of ['agy', 'codex', 'opencode']) {
           const updated = await fetch('http://127.0.0.1:' + server.address().port + '/api/' + backend + '/models', {
             method: 'PATCH', headers, body: JSON.stringify({ model: 'demo-carbon', effort: 'low' }),
           });
@@ -758,6 +758,11 @@ test('sandbox images require an assistant image reference in the requested sessi
       assert.equal((await request(valid, { sid: '' })).status, 403);
       assert.equal((await request(valid, { preview: '1' })).status, 403);
       assert.equal((await request('fake.png')).status, 415);
+      const mislabeled = await request('fake.png', { download: '1' });
+      assert.equal(mislabeled.status, 200);
+      assert.match(mislabeled.headers.get('content-disposition'), /^attachment/);
+      assert.equal(mislabeled.headers.get('content-type'), 'application/octet-stream');
+      assert.equal(await mislabeled.text(), 'not an image');
       for (const name of [...forbidden, 'user.png', 'hidden.png', 'code.png', 'fence.png']) {
         assert.equal((await request(name)).status, 403, name);
       }
@@ -771,18 +776,26 @@ test('sandbox images require an assistant image reference in the requested sessi
 
 test('sandbox files require an explicit assistant link and restrict preview, size and paths', async () => {
   const workspace = await createIsolatedWorkspace('one-ui-files-');
-  const files = path.join(workspace.dir, 'data', 'exports');
+  const files = path.join(workspace.dir, 'exports');
   try {
     await fs.mkdir(files, { recursive: true });
     for (const name of ['规则 V2.json', 'user.json', 'unlinked.json', 'code.json', 'fence.json',
-      'unfinished.json', 'wrong.json', 'bare.json', 'report.pdf', 'doc.html', 'id_rsa.txt', 'hard.json']) {
+      'unfinished.json', 'wrong.json', 'bare.json', 'report.pdf', 'doc.html', 'hard.json',
+      'opendesign.wasm', 'installer.exe', 'archive.custom-format', 'README', '.env.json', 'id_rsa.txt', 'key.pem', 'db.sqlite']) {
       await fs.writeFile(path.join(files, name), '{"ok":true}', { mode: 0o600 });
     }
     await fs.symlink('unlinked.json', path.join(files, 'link.json'));
     await fs.link(path.join(files, 'hard.json'), path.join(files, 'alias.json'));
     await fs.writeFile(path.join(files, 'large.txt'), 'a'.repeat(512 * 1024 + 1));
-    await fs.writeFile(path.join(files, 'huge.zip'), '');
-    await fs.truncate(path.join(files, 'huge.zip'), 50 * 1024 * 1024 + 1);
+    const sizes = { 'full.zip': 1024 ** 3, 'huge.zip': 1024 ** 3 + 1, 'empty.txt': 0 };
+    for (const [name, size] of Object.entries(sizes)) {
+      const file = path.join(files, name);
+      await fs.writeFile(file, '');
+      await fs.truncate(file, size);
+    }
+    const largeImage = path.join(files, 'large.png');
+    await fs.writeFile(largeImage, Buffer.from('89504e470d0a1a0a', 'hex'));
+    await fs.truncate(largeImage, 50 * 1024 * 1024 + 1);
     await runIsolatedScript(workspace, `
       import assert from 'node:assert/strict';
       import http from 'node:http';
@@ -795,13 +808,18 @@ test('sandbox files require an explicit assistant link and restrict preview, siz
       const valid = '规则%20V2.json';
       const link = name => '[下载](' + prefix + name + ')';
       const denied = ['link.json', 'alias.json', '../outside.json', '%2e%2e/outside.json',
-        '.env.json', 'id_rsa.txt', 'key.pem', 'db.sqlite', 'a%00.json', '%ZZ.json'];
+        './README', 'a//b', 'a%00.json', '%ZZ.json'];
+      const arbitrary = ['opendesign.wasm', 'installer.exe', 'archive.custom-format', 'README',
+        '.env.json', 'id_rsa.txt', 'key.pem', 'db.sqlite'];
       await mutateStoredSession('codex', id, session => {
         session.messages.push({ role: 'user', content: link('user.json') }, {
-          role: 'assistant', content: [link(valid), ...denied.map(link), link('report.pdf'), link('doc.html'),
-            link('missing.json'), link('large.txt'), link('huge.zip'), prefix + 'bare.json', '!' + link('wrong.json'),
+          role: 'assistant', content: [link(valid), ...denied.map(link), ...arbitrary.slice(1).map(link),
+            link('report.pdf'), link('doc.html'),
+            ...['missing.json', 'large.txt', 'large.png', 'full.zip', 'huge.zip', 'empty.txt'].map(link),
+            prefix + 'bare.json', '!' + link('wrong.json'),
             '\\x60' + link('code.json') + '\\x60', '~~~md', link('fence.json'), '~~~',
             '\\x60\\x60\\x60markdown', link('unfinished.json')].join('\\n'),
+          attachments: [{ path: prefix + arbitrary[0], name: arbitrary[0], is_image: false }],
         });
       });
       const create = http.createServer;
@@ -833,11 +851,33 @@ test('sandbox files require an explicit assistant link and restrict preview, siz
           assert.equal(head.headers.get('content-type'), 'application/octet-stream');
           assert.match(head.headers.get('content-disposition'), /^attachment/);
         }
+        for (const name of arbitrary) {
+          const file = await request(name);
+          assert.equal(file.status, 200, name);
+          assert.match(file.headers.get('content-disposition'), /^attachment/);
+          assert.equal(file.headers.get('content-type'), 'application/octet-stream');
+          assert.equal(await file.text(), '{"ok":true}');
+          assert.equal((await request(name, { sid: other.id })).status, 403, name);
+        }
         assert.equal((await request('report.pdf', preview)).status, 403);
+        assert.equal((await request('installer.exe', preview)).status, 403);
         assert.equal((await request(valid, { sid: other.id })).status, 403);
         assert.equal((await request(valid, { ...preview, sid: other.id })).status, 403);
         assert.equal((await request(valid, { backend: '' })).status, 403);
-        assert.equal((await request('huge.zip')).status, 413);
+        for (const paramsFor of [name => ({}), name => ({ path: ${JSON.stringify(files)} + '/' + name })]) {
+          const full = await request('full.zip', paramsFor('full.zip'), 'HEAD');
+          assert.equal(full.status, 200);
+          assert.equal(full.headers.get('content-length'), String(1024 ** 3));
+          const huge = await request('huge.zip', paramsFor('huge.zip'));
+          assert.equal(huge.status, 413);
+          assert.match((await huge.json()).error, /1 GiB/);
+          const empty = await request('empty.txt', paramsFor('empty.txt'));
+          assert.equal(empty.status, 200);
+          assert.equal(await empty.text(), '');
+          const imageParams = paramsFor('large.png');
+          assert.equal((await request('large.png', imageParams, 'HEAD')).status, 413);
+          assert.equal((await request('large.png', { ...imageParams, download: '1' }, 'HEAD')).status, 200);
+        }
         assert.equal((await request('missing.json')).status, 404);
         for (const name of [...denied, 'unlinked.json', 'user.json', 'code.json', 'fence.json',
           'unfinished.json', 'wrong.json', 'bare.json', '规则 V2.json']) {

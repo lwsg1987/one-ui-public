@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { ROOT_DIR } from './config.mjs';
-import { ModelError, normalizeEndpoint, requestModel } from './model_endpoint.mjs';
+import { ModelError, modelProtocol, modelTextPayload, modelResponseText, normalizeEndpoint, requestModel } from './model_endpoint.mjs';
 import { syncModel, modelConnectionEncoding } from './hindsight_sync.mjs';
 
 const file = path.join(ROOT_DIR, 'data', 'model-access', 'connection.json');
@@ -24,7 +24,7 @@ export async function readSharedModel() {
     const config = parsed?.version === 1 ? modelConnectionEncoding().read(raw) : parsed;
     if (!validKey(config?.apiKey) || !validModel(config?.model)
         || normalizeEndpoint(config.baseUrl) !== config.baseUrl) throw new Error('Invalid settings');
-    return config;
+    return { ...config, protocol: modelProtocol(config.protocol) };
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     throw new ModelError(500, '无法读取已保存的模型配置');
@@ -32,7 +32,8 @@ export async function readSharedModel() {
 }
 
 function publicSettings(config) {
-  return { baseUrl: config?.baseUrl || '', model: config?.model || '', hasKey: !!config?.apiKey };
+  return { baseUrl: config?.baseUrl || '', model: config?.model || '', hasKey: !!config?.apiKey,
+    protocol: modelProtocol(config?.protocol) };
 }
 
 export function createModelAccess({ read = readSharedModel, request = requestModel, apply } = {}) {
@@ -42,6 +43,7 @@ export function createModelAccess({ read = readSharedModel, request = requestMod
   async function refresh(input) {
     const version = revision;
     const baseUrl = normalizeEndpoint(input?.baseUrl);
+    const protocol = modelProtocol(input?.protocol);
     const saved = await read();
     let apiKey = typeof input?.apiKey === 'string' ? input.apiKey.trim() : '';
     if (!apiKey && baseUrl === saved?.baseUrl) apiKey = saved.apiKey;
@@ -59,7 +61,7 @@ export function createModelAccess({ read = readSharedModel, request = requestMod
     if (saving || revision !== version) throw new ModelError(409, '设置已变化，请重新刷新');
     const ticket = randomUUID();
     if (tickets.size >= 16) tickets.delete(tickets.keys().next().value);
-    tickets.set(ticket, { baseUrl, apiKey, models });
+    tickets.set(ticket, { baseUrl, apiKey, models, protocol });
     setTimeout(() => tickets.delete(ticket), 5 * 60 * 1000).unref();
     return { baseUrl, ticket, models };
   }
@@ -70,16 +72,15 @@ export function createModelAccess({ read = readSharedModel, request = requestMod
     if (!selection || !selection.models.includes(input?.model)) {
       throw new ModelError(409, '请重新刷新并选择可用模型');
     }
-    const { baseUrl, apiKey } = selection;
-    const config = { baseUrl, apiKey, model: input.model };
+    const { baseUrl, apiKey, protocol } = selection;
+    const config = { baseUrl, apiKey, model: input.model, protocol };
     saving = true;
     try {
       // The listing may also include embedding-only or inaccessible models.
-      const probe = await request(config, {
-        model: config.model, messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 96,
-      });
-      if (!probe?.choices?.[0]?.message?.content?.trim?.()) {
-        throw new ModelError(422, '模型没有返回对话文本，请选择支持 Chat Completions 的模型');
+      const probe = await request(config, modelTextPayload(config, [{ role: 'user', content: 'Reply OK' }], 96));
+      if (!modelResponseText(config, probe)) {
+        const format = protocol === 'responses' ? 'Responses' : 'Chat Completions';
+        throw new ModelError(422, '模型没有返回对话文本，请选择支持 ' + format + ' 的模型');
       }
       const changed = await apply(config);
       revision++;

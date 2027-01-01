@@ -328,7 +328,7 @@ async function handleQuestionAction({ action, message, group, isLiveRequest, val
 
   // Live async question while the agent is still running (e.g. waiting in clock.sleep):
   // deliver immediately via turn/steer so it never deadlocks in the browser queue!
-  if (state.running && group.mode === 'async' && backend === 'codex') {
+  if (state.running && group.mode === 'async' && (backend === 'codex' || backend === 'pi')) {
     try {
       const confirmation = await api(`/api/${backend}/sessions/${encodeURIComponent(sid)}/steer`, {
         method: 'POST',

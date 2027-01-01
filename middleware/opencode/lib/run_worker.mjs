@@ -299,6 +299,7 @@ async function runTask(runId, resident = null) {
     run.finish({ finalText: `执行失败：${msg}`, error: msg });
   } else {
     try {
+      closeCommands = await listenForCommands(runId, run);
       await executeRunInProcess({
         run,
         bin,

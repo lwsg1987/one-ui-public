@@ -16,6 +16,7 @@ const mimeExt = new Map(Object.entries({
 }));
 const inside = (dir, target) => target.startsWith(dir + path.sep);
 const maxInline = 16 * 1024 * 1024;
+const maxDeliveryBytes = 1024 ** 3;
 
 function fileInfo(file, name, size, mime) {
   return { path: file, name, size, mime: mime || undefined, is_image: INLINE_PREVIEW_EXTS.has(path.extname(name).toLowerCase()) };
@@ -31,18 +32,19 @@ async function saveData(file) {
   if (encoded.length > Math.ceil(maxInline / 3) * 4 || /[^a-zA-Z0-9+/=]/.test(encoded)) return null;
   const data = Buffer.from(encoded, 'base64');
   if (!data.length || data.length > maxInline || data.toString('base64') !== encoded) return null;
-  const raw = path.basename(file.filename || 'OpenCode').normalize('NFC');
-  if (isSensitiveFile(raw) || raw.startsWith('.')) return null;
-  let name = [...raw.replace(/[^\p{L}\p{N}._-]+/gu, '_')].slice(0, 48).join('') || 'OpenCode';
-  if (!path.extname(name)) name += mimeExt.get(mime) || '.bin';
-  if (isSensitiveFile(name)) return null;
+  const raw = path.basename(file.filename || '').normalize('NFC');
+  const safeName = raw.replace(/[^\p{L}\p{N}._-]+/gu, '_');
+  const fallback = 'OpenCode' + (mimeExt.get(mime) || '.bin');
+  const originalName = safeName && safeName !== '.' && safeName !== '..' ? safeName : fallback;
+  const suffix = path.extname(originalName);
+  const name = [...originalName.slice(0, originalName.length - suffix.length)].slice(0, 36).join('') + [...suffix].slice(0, 16).join('');
   const ext = path.extname(name).toLowerCase();
-  if (INLINE_PREVIEW_EXTS.has(ext) && (ext === '.jpeg' ? '.jpg' : ext) !== mimeExt.get(mime)) return null;
+  const isImage = INLINE_PREVIEW_EXTS.has(ext) && (ext === '.jpeg' ? '.jpg' : ext) === mimeExt.get(mime);
   await fs.mkdir(uploads, { recursive: true, mode: 0o700 });
   if (await fs.realpath(uploads) !== uploads) return null;
   const dest = path.join(uploads, 'oc-' + randomUUID() + '-' + name);
   await fs.writeFile(dest, data, { flag: 'wx', mode: 0o600 });
-  return fileInfo(dest, name, data.length, mime);
+  return { ...fileInfo(dest, name, data.length, mime), is_image: isImage };
 }
 
 async function localFile(file) {
@@ -50,14 +52,14 @@ async function localFile(file) {
   if (src.startsWith('file:///')) src = fileURLToPath(src);
   const parsed = parseSandboxFile(src);
   if (parsed) src = path.join(sandbox, parsed.relative);
-  if (!path.isAbsolute(src) || path.resolve(src) !== src || isSensitiveFile(src)) return null;
+  if (!path.isAbsolute(src) || path.resolve(src) !== src) return null;
   let href = src;
   if (inside(sandbox, src)) {
     href = 'sandbox:/mnt/data/' + path.relative(sandbox, src).split('/').map(encodeURIComponent).join('/').replaceAll('(', '%28').replaceAll(')', '%29');
     if (!parseSandboxFile(href)) return null;
-  } else if (!inside(WORKSPACE_DIR, src) || inside(path.join(ROOT_DIR,'data'), src)) return null;
+  } else if (!inside(WORKSPACE_DIR, src) || inside(path.join(ROOT_DIR, 'data'), src) || isSensitiveFile(src)) return null;
   const stat = await fs.lstat(src);
-  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 50 * 1024 * 1024 || await fs.realpath(src) !== src) return null;
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxDeliveryBytes || await fs.realpath(src) !== src) return null;
   return fileInfo(href, path.basename(src), stat.size, file.mime);
 }
 
@@ -116,7 +118,7 @@ export async function prepareDelivery(text, turnId) {
     let result = '', offset = 0;
     for (const match of line.matchAll(links)) {
       const [all, image, label, url] = match;
-      if (!url || !/\.[a-z0-9]{1,12}$/i.test(url)) continue;
+      if (!url) continue;
       if (++count > 32) break;
       const href = await deliveryPath(url, turnId);
       result += line.slice(offset, match.index);

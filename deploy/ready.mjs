@@ -2,7 +2,7 @@ import net from 'node:net';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 const id=process.argv[2];
-if (!['codex','agy','opencode'].includes(id)) throw Error('invalid service');
+if (!['codex','agy','opencode','pi'].includes(id)) throw Error('invalid service');
 const file=fileURLToPath(new URL('../data/'+id+'-worker/worker.sock',import.meta.url));
 async function health() {
   return new Promise(resolve=>{

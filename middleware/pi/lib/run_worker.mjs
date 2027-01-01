@@ -15,6 +15,9 @@ import {
   ensureEventsTrailingNewline,
 } from './run_store.mjs';
 import { listenForCommands } from './live_control.mjs';
+import { listenResident } from './resident.mjs';
+import { respond } from './operations.mjs';
+import { disposeSdkRuntime } from './backends/pi.mjs';
 const agent = 'pi';
 import { BACKENDS, ActiveRun, executeRunInProcess, resolveBinary } from './runners.mjs';
 import { cleanExecutionError } from './redaction.mjs';
@@ -25,7 +28,11 @@ async function runTask(runId, resident = null) {
   const ASSISTANT_MSG_ID = `msg-run-${runId}`;
   const spec = await readRunSpec(runId);
   if (spec?.backend !== agent || !spec.session?.id) throw new Error('无效的任务规格');
-  if (!['systemd', 'spawn'].includes(spec.launchMode)) return;
+  if (resident && (spec.backend !== agent || spec.launchMode !== 'pi-resident' ||
+      spec.claimToken !== resident.token || spec.runId !== runId || (spec.bin && spec.bin !== resident.bin))) return;
+  if (!resident && spec.launchMode === 'pi-resident') return;
+  if (!resident && !['systemd', 'spawn'].includes(spec.launchMode)) return;
+
   // Atomically claim the reserved slot before doing any work.
   // If the reservation was cancelled, recovered as dead, or already claimed, exit cleanly.
   const claimedState = await withRunLifecycleLock(runId, async () => {
@@ -33,6 +40,8 @@ async function runTask(runId, resident = null) {
     if (!cur) return null;
     if (cur.backend !== agent || cur.status !== 'starting' || cur.workerPid) return null;
     if (spec.claimToken && cur.claimToken && cur.claimToken !== spec.claimToken) return null;
+    if (resident && (cur.backend !== agent || cur.launchMode !== 'pi-resident' ||
+        cur.claimToken !== resident.token || cur.sid !== spec.session.id)) return null;
     const claimed = {
       ...cur,
       workerPid: process.pid,
@@ -50,10 +59,15 @@ async function runTask(runId, resident = null) {
   }
 
   const { backend, session, text, attachments = [], model, effort, prevModel, prevEffort, agySelection } = spec;
-  const bin = resolveBinary(backend);
+  const bin = resident?.bin || resolveBinary(backend);
   const paths = runPaths(runId);
 
   const run = new ActiveRun(backend, session.id);
+  run.onSdkAbortTimeout = () => {
+    console.error('[one-ui-worker] Pi SDK did not stop; recycling worker:', runId);
+    if (resident) void resident.recycle();
+    else process.exit(1);
+  };
   run.startedAt = Number(claimedState.startedAt || spec.startedAt || Date.now());
   run.title = String(session.title || claimedState.title || '新对话');
   run.model = String(model || session.model || claimedState.model || '');
@@ -170,10 +184,10 @@ async function runTask(runId, resident = null) {
         throw err;
       }
     });
-    if (ev.type === 'delta' || ev.type === 'text_replace') {
-      scheduleStateFlush();
-    } else if (ev.type !== 'done') {
+    if (ev.type === 'question' || ev.type === 'error') {
       void flushStateNow();
+    } else if (ev.type !== 'done') {
+      scheduleStateFlush();
     }
   };
 
@@ -254,6 +268,7 @@ async function runTask(runId, resident = null) {
   // Keep the first token immediate. Coalesce only adjacent text
   // deltas, flushing before tools, replacements, questions and completion.
   let firstDelta = true;
+  let lastStatus;
   let batch;
   let batchTimer;
   const flushBatch = () => {
@@ -263,6 +278,10 @@ async function runTask(runId, resident = null) {
     batch = null;
   };
   run.subscribe(ev => {
+    if (ev.type === 'status') {
+      if (ev.label === lastStatus) return;
+      lastStatus = ev.label;
+    }
     if (ev.type !== 'delta' || firstDelta) {
       if (ev.type === 'delta') firstDelta = false;
       flushBatch();
@@ -277,6 +296,8 @@ async function runTask(runId, resident = null) {
     if (batch.text.length >= 16384) flushBatch();
   });
 
+  if (resident) resident.claim(run);
+
   // Check whether stop/delete already arrived before worker claimed the slot
   await applyControl();
   if (run.cancelled || run.done) {
@@ -288,6 +309,7 @@ async function runTask(runId, resident = null) {
     run.finish({ finalText: `执行失败：${msg}`, error: msg });
   } else {
     try {
+      closeCommands = await listenForCommands(runId, run);
       await executeRunInProcess({
         run,
         bin,
@@ -356,10 +378,11 @@ async function runTask(runId, resident = null) {
   });
 }
 
-async function markFailed(runId, err) {
+async function markFailed(runId, err, claimToken = '') {
   await withRunLifecycleLock(runId, async () => {
     const prev = await readRunState(runId);
     if (!prev || TERMINAL_RUN_STATUSES.has(prev.status) || prev.workerPid !== process.pid) return;
+    if (claimToken && (prev.workerStartTicks !== WORKER_START_TICKS || prev.claimToken !== claimToken)) return;
     await writeRunState(runId, {
       ...prev, status: 'error', error: cleanExecutionError(err?.message) || 'Worker 异常退出',
       updatedAt: new Date().toISOString(), finishedAt: Date.now(),
@@ -367,10 +390,71 @@ async function markFailed(runId, err) {
   });
 }
 
+async function serve() {
+  const bin = resolveBinary(agent);
+  if (!bin) throw new Error('缺少原生 Pi CLI');
+
+  const jobs = new Map();
+  let stopping = false;
+  const listener = await listenResident(async msg => {
+    if (stopping) return 'unavailable';
+    if (msg?.action === 'rpc') return respond(msg);
+    const id = msg?.runId;
+    if (msg?.action !== 'run' || !isValidRunId(id) || !/^[0-9a-f]{16}$/.test(msg.token) || jobs.has(id)) return 'invalid';
+    if (jobs.size >= 3) return 'busy';
+    return new Promise(resolve => {
+      const job = {};
+      jobs.set(id, job);
+      job.done = runTask(id, {
+        bin, token: msg.token,
+        recycle: () => shutdown(1),
+        claim(run) {
+          job.run = run;
+          if (stopping) run.stop();
+          resolve('ok');
+        },
+      }).catch(async err => {
+        try { await markFailed(id, err, msg.token); }
+        catch { console.error('[one-ui-worker] failed to persist terminal state:', id); }
+      }).finally(() => {
+        jobs.delete(id);
+        resolve('rejected');
+      });
+    });
+  });
+  const shutdown = async (exitCode = 0) => {
+    if (stopping) return;
+    stopping = true;
+    listener.close();
+    for (const job of jobs.values()) job.run?.stop();
+    const timer = setTimeout(() => process.exit(1), 8000);
+    await Promise.allSettled([...jobs.values()].map(job => job.done));
+    await disposeSdkRuntime();
+    clearTimeout(timer);
+    process.exit(exitCode);
+  };
+  process.once('SIGTERM', () => void shutdown());
+  process.once('SIGINT', () => void shutdown());
+  process.on('unhandledRejection', (err) => {
+    console.error('[one-ui-worker] unhandledRejection:', err?.message || err);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[one-ui-worker] uncaughtException:', err?.message || err);
+    if (jobs.size === 0) process.exit(1);
+  });
+}
+
 const arg = process.argv[2];
-if (!isValidRunId(arg)) process.exit(2);
+if (arg && arg !== '--pi-resident') {
+  if (!isValidRunId(arg)) process.exit(2);
   await runTask(arg).then(() => process.exit(0), async err => {
     console.error('[one-ui-worker] fatal error:', err.message);
     await markFailed(arg, err).catch(() => {});
     process.exit(1);
   });
+} else {
+  await serve().catch(err => {
+    console.error('[one-ui-worker] resident startup error:', err.message);
+    process.exit(1);
+  });
+}

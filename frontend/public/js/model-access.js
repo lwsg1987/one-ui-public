@@ -3,6 +3,7 @@ import { toast } from './diagnostics.js';
 
 const route = '/api/settings/model-access';
 const endpoint = document.getElementById('modelBaseUrl');
+const protocol = document.getElementById('modelProtocol');
 const key = document.getElementById('modelApiKey');
 const refresh = document.getElementById('modelRefresh');
 const select = document.getElementById('sharedModel');
@@ -22,7 +23,7 @@ function message(text, error = false) {
 function controls(locked = false) {
   const reuse = saved.hasKey && endpoint.value.trim().replace(/\/+$/, '') === saved.baseUrl;
   key.placeholder = reuse ? '已保存，留空沿用原密钥' : '输入此端点的 API Key';
-  endpoint.disabled = key.disabled = locked;
+  endpoint.disabled = protocol.disabled = key.disabled = locked;
   refresh.disabled = locked || !endpoint.value.trim() || (!key.value.trim() && !reuse);
   select.disabled = locked || !ticket;
   save.disabled = locked || !ticket || !select.value;
@@ -39,6 +40,7 @@ function showSaved(data) {
   saved = data;
   ticket = '';
   endpoint.value = saved.baseUrl;
+  protocol.value = saved.protocol || 'chat';
   key.value = '';
   select.replaceChildren(new Option(saved.model || '请先刷新模型列表', saved.model));
   message(saved.model ? '已保存 · ' + saved.model : '尚未接入，保存后启用自动标题');
@@ -59,9 +61,10 @@ async function load(id) {
 }
 
 export function openModelAccess() {
-  if (!endpoint) return;
+  if (!endpoint || !protocol) return;
   saved = {};
   endpoint.value = key.value = '';
+  protocol.value = 'chat';
   invalidate();
   controls(true);
   message('正在读取设置…');
@@ -70,6 +73,7 @@ export function openModelAccess() {
     invalidate();
   };
   key.oninput = invalidate;
+  protocol.onchange = invalidate;
   select.onchange = () => controls();
   refresh.onclick = refreshModels;
   save.onclick = saveModel;
@@ -91,7 +95,7 @@ async function refreshModels() {
   message('正在获取模型列表…');
   try {
     const data = await api(route + '/refresh', {
-      method: 'POST', body: JSON.stringify({ baseUrl: endpoint.value.trim(), apiKey: key.value.trim() }),
+      method: 'POST', body: JSON.stringify({ baseUrl: endpoint.value.trim(), apiKey: key.value.trim(), protocol: protocol.value }),
     });
     if (id !== seq) return;
     endpoint.value = data.baseUrl;
@@ -113,7 +117,7 @@ async function saveModel() {
   if (save.disabled || !ticket || !select.value) return;
   const id = ++seq;
   controls(true);
-  message('正在测试模型并同步 Hindsight，请稍候…');
+  message('正在测试模型并同步 Hindsight。重启后最多等待 3 分钟就绪，请勿重复保存。');
   try {
     const data = await api(route, { method: 'PATCH', body: JSON.stringify({ ticket, model: select.value }) });
     if (id === seq) showSaved(data);

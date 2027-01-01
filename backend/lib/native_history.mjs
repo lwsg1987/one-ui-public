@@ -617,6 +617,10 @@ async function parseCodexJsonl(file, includeMessages = false) {
 
       if (item.type === 'session_meta') {
         if (meta) continue;
+        if (payload.originator === 'codex-telegram-bot') {
+          setLruCache(codexFileCache, file, { mtimeMs: st.mtimeMs, size: st.size, summary: null }, CODEX_FILE_CACHE_MAX);
+          return null;
+        }
         meta = payload;
         if (payload.model_provider && payload.model) {
           modelName = `${payload.model_provider}/${payload.model}`;
@@ -783,7 +787,7 @@ async function readCodexNativeSessionDetail(sessionId) {
   for (const f of files) {
     try {
       const s = await parseCodexJsonl(f, false);
-      if (s.id === sessionId) {
+      if (s?.id === sessionId) {
         return parseCodexJsonl(f, true);
       }
     } catch {}

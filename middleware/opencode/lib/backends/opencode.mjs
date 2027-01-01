@@ -3,11 +3,13 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { RunnerError } from './common.mjs';
+import { buildQuestionAnswerRecord } from '../questions.mjs';
 import { prepareDelivery, receiveFiles } from './opencode_files.mjs';
 import { formatGenericToolStep } from './tools.mjs';
 
 const OPENCODE_TOOL_NAMES = {
   bash: 'run_command',
+  shell: 'run_command',
   read: 'read_file',
   edit: 'edit_file',
   write: 'write_file',
@@ -19,8 +21,119 @@ const OPENCODE_TOOL_NAMES = {
   webfetch: 'read_url_content',
   websearch: 'web_search',
   task: 'invoke_subagent',
+  subagent: 'invoke_subagent',
   todowrite: 'update_steps',
+  question: 'ask_question',
 };
+
+function formToQuestionGroup(form, turnId) {
+  if (!form || typeof form !== 'object' || !form.id || !Array.isArray(form.fields)) return null;
+  const items = [];
+  const fields = [];
+  for (const field of form.fields) {
+    if (!field || typeof field !== 'object' || !field.key) continue;
+    const type = String(field.type || '');
+    if (!['string', 'multiselect', 'boolean', 'number', 'integer'].includes(type)) continue;
+    const rawOpts = Array.isArray(field.options) ? field.options : [];
+    const options = type === 'boolean' && !rawOpts.length
+      ? [{ label: '是' }, { label: '否' }]
+      : rawOpts
+        .filter((opt) => opt && typeof opt.value === 'string' && opt.value)
+        .slice(0, 12)
+        .map((opt) => ({
+          label: typeof opt.label === 'string' && opt.label.trim() ? opt.label.trim() : opt.value,
+          ...(typeof opt.description === 'string' && opt.description.trim() ? { description: opt.description.trim() } : {}),
+        }));
+    const header = field.description && field.title ? String(field.title).trim() : '';
+    const title = String(field.description || field.title || field.key).trim();
+    const allowFreeText = type === 'boolean'
+      ? false
+      : (type === 'number' || type === 'integer')
+        ? true
+        : (options.length === 0 || field.custom !== false);
+    items.push({
+      id: String(field.key),
+      ...(header ? { header } : {}),
+      title,
+      options,
+      allowFreeText,
+    });
+    fields.push({ ...field, key: String(field.key), type, options: rawOpts });
+  }
+  if (!items.length) return null;
+  return {
+    fields,
+    group: {
+      id: String(form.id),
+      source: 'opencode.form',
+      mode: 'request',
+      turnId,
+      isBlocking: true,
+      status: 'pending',
+      items,
+    },
+  };
+}
+
+function buildFormAnswerPayload(fields, answer) {
+  const out = {};
+  const values = answer?.values || {};
+  for (const field of fields) {
+    let raw = values[field.key];
+    if (!raw && fields.length === 1 && answer?.text) raw = [answer.text];
+    if (!raw) continue;
+    const list = Array.isArray(raw) ? raw.map((v) => String(v).trim()).filter(Boolean) : [String(raw).trim()].filter(Boolean);
+    if (!list.length) continue;
+    const optMap = new Map(
+      (Array.isArray(field.options) ? field.options : [])
+        .filter((o) => o && typeof o.value === 'string')
+        .map((o) => [typeof o.label === 'string' && o.label.trim() ? o.label.trim() : o.value, o.value]),
+    );
+    const mapValue = (item) => optMap.has(item) ? optMap.get(item) : item;
+    if (field.type === 'multiselect') {
+      out[field.key] = list.map(mapValue);
+    } else if (field.type === 'string') {
+      out[field.key] = mapValue(list.length === 1 ? list[0] : list.join('，'));
+    } else if (field.type === 'boolean') {
+      const low = list[0].toLowerCase();
+      if (['true', '1', 'yes', '是'].includes(low)) out[field.key] = true;
+      else if (['false', '0', 'no', '否'].includes(low)) out[field.key] = false;
+      else return null;
+    } else if (field.type === 'integer' || field.type === 'number') {
+      const n = field.type === 'integer' ? Number.parseInt(list[0], 10) : Number(list[0]);
+      if (!Number.isFinite(n) || (field.type === 'integer' && String(n) !== list[0])) return null;
+      out[field.key] = n;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function buildAnswerRecordFromForm(entry, rawAnswer) {
+  const values = {};
+  const parts = [];
+  if (rawAnswer && typeof rawAnswer === 'object') {
+    for (const field of entry.fields) {
+      if (!(field.key in rawAnswer)) continue;
+      const val = rawAnswer[field.key];
+      const valueMap = new Map(
+        (Array.isArray(field.options) ? field.options : [])
+          .filter((o) => o && typeof o.value === 'string')
+          .map((o) => [o.value, typeof o.label === 'string' && o.label.trim() ? o.label.trim() : o.value]),
+      );
+      const list = Array.isArray(val) ? val : [val];
+      const labels = list.map((v) => {
+        if (typeof v === 'boolean') return v ? '是' : '否';
+        const s = String(v);
+        return valueMap.get(s) || s;
+      }).filter(Boolean);
+      if (labels.length) {
+        values[field.key] = labels;
+        parts.push(labels.join('，'));
+      }
+    }
+  }
+  return buildQuestionAnswerRecord(entry.group, { values, text: parts.join('\n') });
+}
 
 function formatOpenCodeToolStep(data) {
   if (!data || typeof data !== 'object' || !data.tool) return null;
@@ -72,6 +185,7 @@ const reasons = {
   upstream_429: '供应商限流或额度不足（429），本轮未重试',
   upstream_timeout: '供应商响应超时，本轮未重试',
   upstream_interrupted: '供应商连接中断，已阻止自动重试',
+  output_limit: '达到输出长度上限，已保留本轮生成的内容',
   incomplete_stream: '响应不完整，已停止自动续发，请核对已有回复',
   empty_response: '没有返回可见正文，请检查模型兼容性或推理档位',
   model_mismatch: '模型与请求不符，已阻止后续调用',
@@ -136,12 +250,34 @@ async function checkHealth() {
   }
 }
 
-async function fetchModels() {
-  const rows = await request('/models');
+
+function formatOpenCodeModel({ id, name, efforts, limit, declaredOutput, input }) {
+  const parts = String(id || '').split('/');
+  const root = parts[0] || '';
+  if (parts.length >= 3 && parts[1] !== 'group') {
+    const supplier = parts[1];
+    const supplierLabel = supplier;
+    const rawName = String(name || parts.slice(2).join('/')).trim();
+    const prefix = `${supplier}/`;
+    const cleanName = rawName.startsWith(prefix) ? rawName.slice(prefix.length) : rawName;
+    return {
+      id,
+      name: `${supplierLabel} · ${cleanName}`,
+      provider: `${root}/${supplier}`,
+      providerName: supplierLabel,
+      efforts: ['default', ...efforts],
+      limit,
+      declaredOutput,
+      input,
+    };
+  }
+  return { id, name, provider: root, efforts: ['default', ...efforts], limit, declaredOutput, input };
+}
+
+async function fetchModels({ refresh = false } = {}) {
+  const rows = await request(refresh ? '/models?refresh=1' : '/models');
   if (!Array.isArray(rows) || !rows.length) throw unavailable();
-  const models = rows.map(({ id, name, efforts, limit, declaredOutput, input }) => ({
-    id, name, provider: id.split('/')[0], efforts: ['default', ...efforts], limit, declaredOutput, input,
-  }));
+  const models = rows.map(formatOpenCodeModel);
   return { models, defaultModel: models[0].id, defaultEffort: 'default',
     efforts: ['default'], effortLabels: { default: '模型默认' } };
 }
@@ -170,11 +306,42 @@ async function runTurn({ session, text, attachments = [], model, effort, run, tu
   let submitted = false;
   let remoteCompleted = false;
   let cancellation;
+  const pendingForms = new Map();
+  let updateStatus = () => {};
   run.setStopHandler(() => {
     if (cancellation || remoteCompleted) return;
     if (!submitted) return controller.abort();
     cancellation = request('/sessions/' + sid + '/abort', { turnId }, { timeout: 6000 })
       .then(r => { recordUsage(turn, r); return r.aborted === true; }, () => false).finally(() => controller.abort());
+  });
+  run.setControlHandler?.(async (cmd) => {
+    if (!cmd || cmd.action !== 'respond_request' || run.stopping || remoteCompleted || !sid) return false;
+    const questionId = String(cmd.questionId || '').trim();
+    const entry = pendingForms.get(questionId);
+    if (!entry) return false;
+    const answer = buildQuestionAnswerRecord(entry.group, cmd);
+    if (!answer.text && !Object.keys(answer.values).length) return false;
+    const formAnswer = buildFormAnswerPayload(entry.fields, answer);
+    if (!formAnswer) return false;
+    const sig = JSON.stringify(formAnswer);
+    if (entry.response) return entry.sig === sig ? entry.response : false;
+    entry.sig = sig;
+    entry.response = request('/sessions/' + sid + '/forms/' + encodeURIComponent(entry.group.id) + '/reply', {
+      turnId,
+      answer: formAnswer,
+    }, { timeout: 10000 }).then((res) => {
+      if (res?.replied !== true) return false;
+      if (pendingForms.get(questionId) === entry) {
+        pendingForms.delete(questionId);
+        run.addQuestion?.({ ...entry.group, status: 'answered', answer });
+        if (!run.stopping && !remoteCompleted) updateStatus('已提交回答，OpenCode 正在继续…');
+      }
+      return true;
+    }, () => false).finally(() => {
+      entry.response = null;
+      entry.sig = null;
+    });
+    return entry.response;
   });
   async function generate() {
     try {
@@ -191,7 +358,7 @@ async function runTurn({ session, text, attachments = [], model, effort, run, tu
       const body = { turnId, model, text, ...(effort && effort !== 'default' && { effort }) };
       if (attachments.length) body.attachments = attachments.map(({ path }) => ({ path }));
       let lastStatus = 'OpenCode 正在思考…';
-      const updateStatus = (label) => {
+      updateStatus = (label) => {
         if (label && label !== lastStatus) {
           lastStatus = label;
           run.setStatus(label);
@@ -210,13 +377,40 @@ async function runTurn({ session, text, attachments = [], model, effort, run, tu
             run.appendDelta(data);
           }
           if (type === 'status' && data === 'thinking') {
-            updateStatus('OpenCode 正在思考…');
+            if (!pendingForms.size) updateStatus('OpenCode 正在思考…');
+          }
+          if (type === 'form') {
+            const parsed = formToQuestionGroup(data, turnId);
+            if (parsed && !pendingForms.has(parsed.group.id)) {
+              if (run.addQuestion?.(parsed.group) !== false) {
+                pendingForms.set(parsed.group.id, parsed);
+                updateStatus('OpenCode 等待你的选择…');
+              }
+            }
+          }
+          if (type === 'form_state' && data?.id) {
+            const entry = pendingForms.get(String(data.id));
+            if (entry) {
+              pendingForms.delete(String(data.id));
+              if (data.status === 'answered') {
+                run.addQuestion?.({ ...entry.group, status: 'answered', answer: buildAnswerRecordFromForm(entry, data.answer) });
+              } else {
+                run.addQuestion?.({ ...entry.group, status: 'expired' });
+              }
+              if (!pendingForms.size && !run.stopping && !remoteCompleted) updateStatus('OpenCode 正在思考…');
+            }
           }
           if (type === 'tool') {
             const step = formatOpenCodeToolStep(data);
             if (step) {
               run.addStep?.(step);
-              updateStatus(step.status === 'running' ? step.statusLabel : 'OpenCode 正在思考…');
+              if (pendingForms.size) {
+                updateStatus('OpenCode 等待你的选择…');
+              } else if (String(data?.tool || '').toLowerCase() === 'question' && step.status === 'running') {
+                updateStatus('OpenCode 正在准备提问…');
+              } else {
+                updateStatus(step.status === 'running' ? step.statusLabel : 'OpenCode 正在思考…');
+              }
             }
           }
           if (type === 'usage') recordUsage(turn, data);
@@ -263,7 +457,12 @@ async function runTurn({ session, text, attachments = [], model, effort, run, tu
         run.cancelled = false;
         turn.error ||= run.error || 'OpenCode 未确认取消，请检查任务状态';
       }
+      for (const [, entry] of pendingForms) {
+        run.addQuestion?.({ ...entry.group, status: 'expired' });
+      }
+      pendingForms.clear();
       run.setStopHandler(null);
+      run.setControlHandler?.(null);
       await onFinalize(turn.error ? 1 : 0);
     }
   }

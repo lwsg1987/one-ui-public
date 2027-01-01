@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const directory = fileURLToPath(new URL('../data/privacy-filter/', import.meta.url));
 const script = fileURLToPath(new URL('./privacy_filter.py', import.meta.url));
-const timeoutMs = 4500;
+const startupTimeoutMs = 30_000;
+const requestTimeoutMs = 62_000;
 const maxChars = 32_768;
 const maxPending = 4;
 const cacheKey = randomBytes(32);
@@ -14,6 +15,7 @@ const cache = new Map();
 const inFlight = new Map();
 const requests = new Map();
 let worker;
+let startupTimer;
 let serial = 0;
 let active;
 let retryAt = 0;
@@ -21,6 +23,8 @@ let retryAt = 0;
 function stop(child, delay = 0) {
   if (worker !== child) return;
   worker = undefined;
+  clearTimeout(startupTimer);
+  startupTimer = undefined;
   active = undefined;
   retryAt = Date.now() + delay;
   child.stdin.destroy();
@@ -40,12 +44,13 @@ function launch() {
   const python = directory + 'venv/bin/python3';
   const model = directory + 'model';
   if (!existsSync(python) || !existsSync(model + '/onnx/model_q4.onnx_data')) return;
-  const child = spawn(python, ['-I', script, model], {
+  const child = spawn(python, ['-I', script, model, '--ready'], {
     stdio: ['pipe', 'pipe', 'ignore'],
     env: { LANG: 'C.UTF-8', TOKENIZERS_PARALLELISM: 'false', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '2' },
   });
   worker = child;
   const failed = () => stop(child, 2000);
+  startupTimer = setTimeout(failed, startupTimeoutMs);
   child.once('error', failed);
   child.once('exit', failed);
   child.stdin.on('error', failed);
@@ -54,6 +59,16 @@ function launch() {
     if (worker !== child) return;
     let result;
     try { result = JSON.parse(line); } catch {}
+    if (startupTimer !== undefined) {
+      if (result?.ready !== true) return failed();
+      clearTimeout(startupTimer);
+      startupTimer = undefined;
+      for (const [id, request] of requests) {
+        startRequestTimer(child, id, request);
+      }
+      dispatch();
+      return;
+    }
     const request = requests.get(result?.id);
     if (!request || result.id !== active) return failed();
     active = undefined;
@@ -69,8 +84,20 @@ function launch() {
   return child;
 }
 
+function startRequestTimer(child, id, request) {
+  request.deadline = Date.now() + requestTimeoutMs;
+  request.timer = setTimeout(() => {
+    if (active === id) {
+      stop(child, 2000);
+    } else {
+      requests.delete(id);
+      request.done(null);
+    }
+  }, requestTimeoutMs);
+}
+
 function dispatch() {
-  if (!worker || active !== undefined || !requests.size) return;
+  if (!worker || startupTimer !== undefined || active !== undefined || !requests.size) return;
   const [id, request] = requests.entries().next().value;
   active = id;
   const budget = (request.deadline - Date.now()) / 1000;
@@ -84,15 +111,9 @@ function scan(text) {
   if (!child) return null;
   return new Promise(done => {
     const id = ++serial;
-    const timer = setTimeout(() => {
-      if (active === id) {
-        stop(child, 2000);
-      } else {
-        requests.delete(id);
-        done(null);
-      }
-    }, timeoutMs);
-    requests.set(id, { done, timer, length: text.length, text, deadline: Date.now() + timeoutMs });
+    const request = { done, length: text.length, text };
+    requests.set(id, request);
+    if (startupTimer === undefined) startRequestTimer(child, id, request);
     dispatch();
   });
 }

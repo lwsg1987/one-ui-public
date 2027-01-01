@@ -1,6 +1,6 @@
 import { nextResourceSeq, isLatestResourceSeq } from './cache.js';
 import { el } from './dom.js';
-import { startQuotaTimeTicker } from './quota.js';
+import { startQuotaTimeTicker, startQuotaAutoRefresh } from './quota.js';
 import { pollSessionsRunning } from './sidebar.js';
 import { refreshRunningTasks } from './tasks.js';
 
@@ -118,6 +118,7 @@ export function startSysinfoPolling() {
   void loadSysinfo();
   void refreshRunningTasks();
   startQuotaTimeTicker();
+  startQuotaAutoRefresh();
   if (sysinfoTimer) clearInterval(sysinfoTimer);
   let tick = 0;
   sysinfoTimer = setInterval(() => {
